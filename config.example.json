@@ -1,0 +1,18 @@
+{
+  "remote_ip": "192.168.0.XX",
+  // 使う Claude のモデル。指定の例:
+  //   "model": "",                  Claude Code の設定に従う
+  //   "model": "sonnet",
+  //   "model": "opus",
+  //   "model": "haiku",
+  //   "model": "claude-opus-5-5",   完全な名前
+  "model": "",
+  "floor_z": -0.10,
+  "detect_roi": [120, 180, 520, 440],
+  "calibration_roi": [150, 130, 540, 440],
+  "arm": {
+    "rest": {"shoulder_pan": -9.1, "shoulder_lift": -102.2, "elbow_flex": 96.4, "wrist_flex": 73.9, "wrist_roll": 3.2},
+    "gripper_empty_closed": 1.5,
+    "drop_start_t": 0.0
+  }
+}

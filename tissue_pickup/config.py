@@ -1,0 +1,54 @@
+"""
+config.py — ファイルの置き場所と、機体・部屋ごとに違う値 (config.json)。
+
+    config.json   自分の環境の値 (config.example.json をコピーして書き換える)
+    data/         自分の環境で作るファイル (位置合わせ、掴み位置の記録、落とす動作の録画、緊急停止)
+    output/       実行中の確認用の画像
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = ROOT / "config.json"
+DATA = ROOT / "data"
+OUTPUT = ROOT / "output"
+STOP_FILE = DATA / "STOP"                  # このファイルがある間は緊急停止
+DROP_MOTION = DATA / "drop_motion.json"    # 背面の箱へ落とす動作の録画
+
+
+def load() -> dict:
+    if not CONFIG_PATH.exists():
+        return {}
+    # // で始まる行はコメントとして読み飛ばす (行番号がずれないように空行にする)
+    lines = ["" if line.lstrip().startswith("//") else line for line in CONFIG_PATH.read_text().splitlines()]
+    try:
+        return json.loads("\n".join(lines))
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"❌ config.json を読めません: {e}") from None
+
+
+def remote_ip(override: str | None = None) -> str:
+    """Pi の IP アドレス。コマンドの --remote-ip が優先。"""
+    ip = override or load().get("remote_ip", "")
+    if not ip or "X" in ip:
+        raise SystemExit('❌ Pi の IP アドレスがありません。config.json の "remote_ip" を書き換えるか、--remote-ip を付けてください')
+    return ip
+
+
+def claude_model(override: str = "") -> str:
+    """使う Claude のモデル。コマンドの --model が優先。空なら Claude Code の設定に従う。"""
+    return override or str(load().get("model") or "").strip()
+
+
+def output_dir() -> Path:
+    OUTPUT.mkdir(exist_ok=True)
+    return OUTPUT
+
+
+_config = load()
+FLOOR_Z = float(_config.get("floor_z", -0.10))                       # 腕の土台から見た床の高さ [m]
+DETECT_ROI = tuple(_config.get("detect_roi", (120, 180, 520, 440)))  # カメラ画像でティッシュを置く範囲
+CALIBRATION_ROI = tuple(_config.get("calibration_roi", (150, 130, 540, 440)))  # 位置合わせで腕が動く範囲

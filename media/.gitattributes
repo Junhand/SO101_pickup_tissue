@@ -1,0 +1,3 @@
+# この中の画像と動画は通常の Git で管理する
+*.gif binary
+*.mp4 binary

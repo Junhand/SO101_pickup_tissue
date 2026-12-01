@@ -1,0 +1,11 @@
+# 自分の環境の値と、実行で作られるファイル (室内の画像や機器の番号を含む)
+/config.json
+/data/
+/output/
+/third_party/
+__pycache__/
+*.egg-info/
+*.pyc
+.DS_Store
+# 撮影したままの動画は位置情報を含むことがあるので入れない
+*.mov

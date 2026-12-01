@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "so101-tissue-pickup"
+version = "0.1.0"
+description = "LLM に確認させながら LeKiwi (SO-101) で床のティッシュを掴んで箱に入れる"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+
+[tool.setuptools.packages.find]
+include = ["tissue_pickup*"]
