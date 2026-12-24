@@ -113,6 +113,7 @@ LLM が決められる移動量や回数には、コード側で上限があり�
 | リーダーアーム | SO-101 のリーダー (落とす動作の録画に使う) |
 | センサー | Intel RealSense D435 (前面)、Orbbec Gemini 305 (アーム)、YDLIDAR T-mini Plus (上部)。すべて Pi に USB 接続 (D435 は USB 3 を推奨) |
 | 箱 | ロボットの背中に固定する小さな箱 |
+| LiDAR の電源 | **モバイルバッテリー**(LiDAR 専用。[LiDAR の給電](#lidar-の給電-必ず読む)) |
 | 対象 | 大豆 (約 8mm)。床の色と違う、はっきり見える床が望ましい |
 | PC | **Apple Silicon の Mac** (SAM3.1 を MLX で動かすため) |
 | 契約 | Claude の定額プラン (Pro など。Claude Code が使えるもの) |
@@ -225,7 +226,7 @@ D435 (前面)・Gemini 305 (アーム)・LiDAR (上部) は、すべて Pi に U
 
 ```bash
 cd ~/SO101_pickup_tissue
-LIDAR_PORT=/dev/ttyUSB0 mise run pi:sensors        # 全部。一部だけ: SENSORS="d435 lidar" mise run pi:sensors
+mise run pi:sensors                                # 全部 (LiDAR のポートは by-id で自動選択。変えるなら LIDAR_PORT=...)。一部だけ: SENSORS="d435 lidar" mise run pi:sensors
 ```
 
 `配信開始: d435 ...` のように表示されれば成功です。センサーが止まったときは自動で作り直します。
@@ -241,6 +242,35 @@ mise run sensors
 - LiDAR の向きを config.json の `lidar.yaw_deg` に設定します (LiDAR の 0 度がロボット正面から反時計回りに何度ずれているか)。
   `check_sensors.py` が「監視範囲の侵入」を表示するので、ロボットの前に手や足を出して反応を確認してください。
   車体や支柱が写る角度は `lidar.ignore_deg` に入れます。
+
+### LiDAR の給電 (必ず読む)
+
+**LiDAR (YDLIDAR T-mini Plus) は、Pi の USB ではなく、モバイルバッテリーから給電します。**
+
+- LiDAR は起動時に **最大 約 1A**、動作時に約 0.3〜0.5A を使います (推奨電源は 5V / 1A。電流の内訳はデータシートではなく二次情報)。
+- Pi 5 は、5V/5A の PD 電源でないと **USB 全体で 600mA** に制限されます。LeKiwi の降圧モジュール経由の給電では PD ができないので、この制限がかかります。
+- D435 と Gemini だけでも、USB の 600mA に近い量を使います。LiDAR を Pi の USB から給電すると、**過電流で全ての USB 機器 (D435・Gemini・LiDAR・モーター基板) が同時に切断されます。**
+  切断のたびに配信が止まり、`ttyUSB` の番号が変わり、D435 が `Invalid SKU` という異常な状態になることもあります。
+
+つなぎ方: LiDAR の USB アダプタ基板の、**給電用のポート**にモバイルバッテリーをつなぎます。**データ用のポート**だけを Pi につなぎます。
+(アダプタ基板の表記に従ってください。両方を Pi につなぐと、Pi から給電されます。)
+
+**LiDAR がモバイルバッテリーから給電されているかの確認** (Pi に LiDAR のデータ線をつないだ状態で行います):
+
+1. Pi で LiDAR の配信だけを起動します: `SENSORS=lidar mise run pi:sensors`
+2. Mac で `mise run sensors` を実行し、`lidar` が ✅ になることを確認します。LiDAR の回転音もします。
+3. **モバイルバッテリーのケーブルを抜きます。**
+4. 数秒後にもう一度 `mise run sensors` を実行します。
+   - **`lidar` が ❌ (応答なし) になり、回転が止まる** → モバイルバッテリー給電です。**正しい状態**です。
+   - **回転し続け、✅ のまま** → Pi の USB から給電されています。**誤り**です。配線を直してください。
+5. ケーブルを戻して、LiDAR が再び回転し、配信が復帰することを確認します。
+
+過電流の記録は、Pi で次のように調べます。**配信中に 0 回のまま**が正常です。
+
+```bash
+journalctl -k --no-pager | grep -c "over-current change"    # 数が増え続けていたら、電力が足りていない
+lsusb                                                        # D435 が "Invalid SKU" になっていたら、USB を抜き差しする
+```
 
 ### 手順 5. 自分の環境の値を設定する (`config.json`)
 
@@ -506,6 +536,7 @@ mise run pi:setup                          # Pi: 環境と YDLIDAR SDK
 | `RealSense サーバーから応答がありません` | ターミナル 2 が起動しているか |
 | `…の配信から応答がありません` | Pi で `mise run pi:sensors` が起動中か。Pi の IP、ファイアウォール、`sensors.host` |
 | センサーの配信が何度も再起動する | センサーを抜き差しする。USB 3 のケーブルか。Pi の電源が足りているか (D435 と Gemini は電力を使う) |
+| USB 機器が同時に切れる / D435 が `Invalid SKU` / `over-current` が増える | 電力不足。[LiDAR の給電](#lidar-の給電-必ず読む)を確認。D435 は USB を抜き差しする |
 | `LiDAR: 作業範囲に物があります` で止まる | 前方 `stop_radius_m` 以内に物がないか。車体が写る角度を `ignore_deg` に。確認後 `mise run estop -- --off` |
 | `データが古い/時刻がずれています` | Mac と Pi の時計を合わせる (`timedatectl` で NTP を有効に) |
 | `関節値が取得できません` / Pi に接続できない | `lekiwi_host` が起動中か、`remote_ip` が正しいか、`ping` が通るか |
