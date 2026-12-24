@@ -67,7 +67,7 @@ def open_d435(width=640, height=480, fps=15):
 
 
 # ---------------------------------------------------------------- Gemini 305
-def open_gemini():
+def open_gemini(width=640, height=480, fps=15):
     """Orbbec SDK (pyorbbecsdk v2) でカラーと深度を取る。Gemini 305 は Orbbec SDK v2 系 (pyorbbecsdk2) を使う。"""
     import cv2
     import numpy as np
@@ -75,10 +75,18 @@ def open_gemini():
 
     pipe = Pipeline()
     cfg = Config()
-    color_profile = pipe.get_stream_profile_list(OBSensorType.COLOR_SENSOR).get_default_video_stream_profile()
+    def pick(sensor, fmt):
+        """解像度と fps を下げて USB と CPU の負荷を抑える (既定の 848x530/30fps だと D435 と同時に動かせない)。"""
+        profiles = pipe.get_stream_profile_list(sensor)
+        try:
+            return profiles.get_video_stream_profile(width, height, fmt, fps)
+        except Exception:
+            return profiles.get_default_video_stream_profile()
+
+    color_profile = pick(OBSensorType.COLOR_SENSOR, OBFormat.MJPG)
     cfg.enable_stream(color_profile)
     try:
-        depth_profile = pipe.get_stream_profile_list(OBSensorType.DEPTH_SENSOR).get_default_video_stream_profile()
+        depth_profile = pick(OBSensorType.DEPTH_SENSOR, OBFormat.Y16)
         cfg.enable_stream(depth_profile)
     except Exception as e:  # 深度なしでもカラーは配信する
         print(f"Gemini: 深度を有効にできません ({e})。カラーのみ配信します", flush=True)
