@@ -27,7 +27,7 @@ except ImportError:
 
 HELP = """観測 (動かない)
   state                        関節角と手先の位置
-  look                         車載カメラの画像を output/ に保存
+  look                         手首 (Gemini) と前面 (D435) の画像を output/ に保存
   check X Y Z [PITCH] [ROLL]   到達できるか確認
   find                         D435 で床のティッシュを測り、土台座標と掴む位置の候補を表示
   teach                        直前の find の位置と、今の手先の位置を「掴める組」として記録
@@ -83,15 +83,30 @@ def show(result: dict) -> None:
 
 
 def look(robot) -> dict:
+    """手首 (Gemini 305) と前面 (D435) のカラー画像を output/ に保存する。Pi の pi/sensor_server.py から取る。
+    lekiwi_host にカメラがあれば、その画像も保存する。"""
     import cv2
 
-    obs = robot.get_observation()
+    from tissue_pickup.vision import camera, wrist
+
     saved = {}
-    for name, image in obs.items():
-        if isinstance(image, np.ndarray) and image.ndim == 3:
-            path = config.output_dir() / f"{name}.png"
-            cv2.imwrite(str(path), image)
-            saved[name] = str(path)
+
+    def save(name: str, image) -> None:
+        path = config.output_dir() / f"{name}.png"
+        cv2.imwrite(str(path), image)
+        saved[name] = str(path)
+
+    w = wrist.image(robot)
+    if w is not None:
+        save("wrist", w)
+    try:
+        f = camera.fetch_frame()
+        save("front", f["color"] if "color" in f else f["ir"])
+    except camera.LocalizeError as e:
+        saved["front"] = f"取得できません: {str(e)[:80]}"
+    for name, image in robot.get_observation().items():
+        if isinstance(image, np.ndarray) and image.ndim == 3 and name not in saved:
+            save(name, image)
     return saved or {"images": "カメラ画像がありません"}
 
 

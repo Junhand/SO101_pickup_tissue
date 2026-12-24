@@ -43,9 +43,10 @@ def open_d435(width=640, height=480, fps=15):
     sensor = device.first_depth_sensor()
     if sensor.supports(rs.option.emitter_enabled):
         sensor.set_option(rs.option.emitter_enabled, 0.0)  # 投光なし (赤外線画像に点模様が出ない)
-    # 深度画像の座標に合わせてカラーを重ねる (3D 位置は深度の画素で計算するため)
-    align = rs.align(rs.stream.depth)
-    intr = profile.get_stream(rs.stream.depth).as_video_stream_profile().get_intrinsics()
+    # 深度をカラー画像の座標に合わせる。逆 (カラーを深度に合わせる) だと、深度が取れない画素 (床の近距離など) が
+    # 黒くなり、大豆が写らない。カラーはそのまま残し、深度の欠けは欠けとして扱う。座標系と内部パラメータはカラーのもの。
+    align = rs.align(rs.stream.color)
+    intr = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
     header = {"ok": True, "width": intr.width, "height": intr.height, "fx": intr.fx, "fy": intr.fy,
               "ppx": intr.ppx, "ppy": intr.ppy, "depth_scale": sensor.get_depth_scale(),
               "serial": device.get_info(rs.camera_info.serial_number)}
