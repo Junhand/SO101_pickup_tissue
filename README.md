@@ -195,13 +195,13 @@ mise run pi:setup                       # Python 環境と YDLIDAR SDK (数分�
 alias lr='pixi run --manifest-path ~/SO101_pickup_tissue/pi/pixi.toml'
 
 # 3. モーター基板のポートを調べる (例: /dev/ttyACM0)
-lerobot-find-port
+lr lerobot-find-port
 
 # 4. モーターの ID を設定する (新しく組み立てた場合だけ)
-lerobot-setup-motors --robot.type=lekiwi --robot.port=/dev/ttyACM0
+lr lerobot-setup-motors --robot.type=lekiwi --robot.port=/dev/ttyACM0
 
 # 5. 腕を校正する (画面の指示に従う)
-lerobot-calibrate --robot.type=lekiwi --robot.id=my_follower_kiwi --robot.port=/dev/ttyACM0
+lr lerobot-calibrate --robot.type=lekiwi --robot.id=my_follower_kiwi --robot.port=/dev/ttyACM0
 
 # 6. Pi の IP アドレスを調べる (Mac の config.json に書く)
 hostname -I
@@ -412,8 +412,8 @@ arm> quit
 箱をロボットの背中に固定します。リーダーアームを Mac に接続して、一度だけ校正します。
 
 ```bash
-lerobot-find-port
-lerobot-calibrate --teleop.type=so100_leader --teleop.port=/dev/tty.usbmodemXXXX --teleop.id=my_leader_arm
+pixi run lerobot-find-port
+pixi run lerobot-calibrate --teleop.type=so100_leader --teleop.port=/dev/tty.usbmodemXXXX --teleop.id=my_leader_arm
 ```
 
 腕を「掴んで持ち上げた姿勢」にします。`move` の 3 番目の値は **`floor_z` + 0.10** です。
