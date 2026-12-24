@@ -129,7 +129,7 @@ def open_gemini(width=640, height=480, fps=15):
             header["depth_scale"] = float(d.get_depth_scale())  # 画素の値 × これ = m
         return out
 
-    return header, grab
+    return header, grab, pipe.stop
 
 
 # ---------------------------------------------------------------- LiDAR
@@ -164,7 +164,7 @@ def open_lidar(port="/dev/ttyUSB0", baud=230400, lidar_type="triangle", freq=10.
             return None
         return {"angle_deg": pts[:, 0].copy(), "range_m": pts[:, 1].copy()}
 
-    return {"ok": True, "serial": "lidar"}, grab
+    return {"ok": True, "serial": "lidar"}, grab, laser.turnOff
 
 
 # ---------------------------------------------------------------- サーバー
@@ -175,13 +175,25 @@ def worker(args) -> int:
     sock.setsockopt(zmq.LINGER, 0)
     sock.bind(f"tcp://{args.bind}:{args.port}")
     if args.sensor == "d435":
-        header, grab = open_d435()
+        header, grab, close = open_d435()
     elif args.sensor == "gemini":
-        header, grab = open_gemini()
+        header, grab, close = open_gemini()
     else:
-        header, grab = open_lidar(args.lidar_port, args.lidar_baud, args.lidar_type)
+        header, grab, close = open_lidar(args.lidar_port, args.lidar_baud, args.lidar_type)
     print(f"配信開始: {args.sensor} tcp://{args.bind}:{args.port}", flush=True)
 
+    # 止められたとき (SIGTERM) は、カメラを正しく止める。強制終了すると D435 が異常な状態 (Invalid SKU) になることがある
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        return serve(sock, header, grab)
+    finally:
+        try:
+            close()
+        except Exception:
+            pass
+
+
+def serve(sock, header, grab) -> int:
     latest, seq, last_frame = None, 0, time.time()
     while True:
         data = grab()
@@ -206,7 +218,11 @@ def supervise(argv: list[str]) -> None:
 
     def stop(*_):
         if child is not None and child.poll() is None:
-            child.kill()
+            child.terminate()   # 子がカメラを止めるのを待つ。止まらなければ強制終了
+            try:
+                child.wait(5)
+            except subprocess.TimeoutExpired:
+                child.kill()
         sys.exit(0)
 
     signal.signal(signal.SIGINT, stop)
