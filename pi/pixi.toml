@@ -1,0 +1,29 @@
+# Raspberry Pi の環境 (pixi)。conda は使わない。`mise run pi:setup` が使う。版は pi/pixi.lock に固定される (コミットする)。
+[workspace]
+name = "tissue-pi"
+channels = ["conda-forge"]
+platforms = ["linux-aarch64"]
+
+[dependencies]
+python = "3.12.*"
+pip = "*"
+# YDLIDAR SDK のビルド用 (SDK の CMakeLists は cmake 4 に対応していない)
+cmake = "<4"
+make = "*"
+swig = "*"
+c-compiler = "*"
+cxx-compiler = "*"
+git = "*"
+
+[pypi-dependencies]
+# Mac の pixi.toml と同じ LeRobot の版
+lerobot = { git = "https://github.com/huggingface/lerobot.git", rev = "7957d4e2dc54e6a5c896986f9c85b0073cbd5fd5", extras = ["lekiwi"] }
+numpy = "==2.2.6"
+pyzmq = "==27.1.0"
+pyserial = "*"
+opencv-python-headless = "==4.13.0.92"
+pyrealsense2 = "*"
+pyorbbecsdk2 = "*"
+
+[tasks]
+build-ydlidar = "bash pi/build_ydlidar.sh"

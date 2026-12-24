@@ -11,3 +11,6 @@ __pycache__/
 *.mov
 # パスワードなどの接続情報
 /private/
+/.pixi/
+/pi/.pixi/
+.mise.local.toml

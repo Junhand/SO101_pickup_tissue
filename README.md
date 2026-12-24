@@ -11,7 +11,7 @@
 動画で実行しているコマンドです。
 
 ```bash
-python scripts/pick.py --allow-motion --auto --watch --count 10 --fast --speed 1.2
+mise run pick -- --allow-motion --auto --watch --count 10 --fast --speed 1.2
 ```
 
 > **clone しただけでは動きません。** 落とす動作の録画やカメラの位置合わせは、機体と部屋ごとに違うためです。
@@ -102,7 +102,7 @@ LLM が決められる移動量や回数には、コード側で上限があり�
 | センサー | 取り付け | 使い方 |
 | --- | --- | --- |
 | RealSense D435 | ロボット前面 | 床の大豆の検出と 3D 位置 (カラー + 深度)。台車に固定なので、位置合わせはロボットを動かさない限り有効 |
-| Orbbec Gemini 360 | アーム (手首) | 掴む直前の位置合わせで Claude が見る画像 (カラー) |
+| Orbbec Gemini 305 | アーム (手首) | 掴む直前の位置合わせで Claude が見る画像 (カラー) |
 | YDLIDAR T-mini Plus | ロボット上部 | 腕の前方に人や物が入ったら緊急停止 (水平 1 面だけを見るので、床の大豆は見えない) |
 
 ## 必要なもの
@@ -111,7 +111,7 @@ LLM が決められる移動量や回数には、コード側で上限があり�
 | --- | --- |
 | ロボット | [LeKiwi](https://huggingface.co/docs/lerobot/lekiwi) (SO-101 アーム + 台車、Raspberry Pi 5)。アームの先端に**ピンセット**を取り付ける |
 | リーダーアーム | SO-101 のリーダー (落とす動作の録画に使う) |
-| センサー | Intel RealSense D435 (前面)、Orbbec Gemini 360 (アーム)、YDLIDAR T-mini Plus (上部)。すべて Pi に USB 接続 (D435 は USB 3 を推奨) |
+| センサー | Intel RealSense D435 (前面)、Orbbec Gemini 305 (アーム)、YDLIDAR T-mini Plus (上部)。すべて Pi に USB 接続 (D435 は USB 3 を推奨) |
 | 箱 | ロボットの背中に固定する小さな箱 |
 | 対象 | 大豆 (約 8mm)。床の色と違う、はっきり見える床が望ましい |
 | PC | **Apple Silicon の Mac** (SAM3.1 を MLX で動かすため) |
@@ -120,7 +120,7 @@ LLM が決められる移動量や回数には、コード側で上限があり�
 
 ## 安全のために (必ず読む)
 
-- **腕が動くプログラムの実行中は、別のターミナルで `python scripts/estop.py` を開き、そばで見守ってください。**
+- **腕が動くプログラムの実行中は、別のターミナルで `mise run estop` を開き、そばで見守ってください。**
   Enter で、腕の力を保ったまま停止します。実行中のターミナルの `Ctrl+C` でも停止します。
 - **Pi の `lekiwi_host` を `Ctrl+C` で止めると、腕の力が抜けて落ちます。** 止めるのは腕を畳んだ後にしてください。
 - コードが検査するのは**手先の高さと可動範囲だけ**です。車体、カメラ、周りの物との干渉は検査しません。
@@ -132,37 +132,34 @@ LLM が決められる移動量や回数には、コード側で上限があり�
 
 ## セットアップ (最初に一度)
 
-以下を順番に実行してください。途中で `python scripts/check_setup.py` を実行すると、残りの項目が分かります。
+以下を順番に実行してください。途中で `mise run check` を実行すると、残りの項目が分かります。
 
 ### 手順 1. Mac の準備
+
+このプロジェクトは、**ツールの版と実行コマンドを mise**、**Python の環境を pixi** で管理します (conda は使いません)。
+詳しくは[mise と pixi の使い方](#mise-と-pixi-の使い方)を見てください。
 
 [Homebrew](https://brew.sh/ja/) を入れてから実行します。
 
 ```bash
 xcode-select --install                 # git など (入っていれば不要)
-brew install --cask miniforge
-conda init zsh                         # 実行後、ターミナルを開き直す
+brew install mise
+echo 'eval "$(mise activate zsh)"' >> ~/.zshrc    # 実行後、ターミナルを開き直す
 ```
 
 ```bash
 git clone https://github.com/Junhand/SO101_pickup_tissue.git
 cd SO101_pickup_tissue
-conda create -y -n tissue python=3.12
-conda activate tissue
-./setup.sh
+mise trust && mise install             # pixi を入れる (版は mise.toml で固定)
+mise run setup                         # Python 環境を作り、config.json を作る
 ```
 
-`setup.sh` は次のことをします (数分、約 1.5GB)。
+`mise run setup` は次のことをします (数分、約 3GB)。
 
-1. 公式の [huggingface/lerobot](https://github.com/huggingface/lerobot) を `third_party/lerobot` に取得し、動作を確認した版 (`7957d4e2`) にする
-2. LeRobot の LeKiwi 用の機能、カメラと検出のライブラリを、確認した版で入れる (`constraints.txt`)
-3. このリポジトリを入れ、`config.json` を作る
+1. 動作を確認した版の LeRobot (`7957d4e2`)、MLX、SAM3.1 用のライブラリ、このリポジトリを `.pixi/` の環境に入れる (`pixi.toml` と `pixi.lock`)
+2. `data/` と、`config.example.json` から `config.json` を作る
 
-> 以後、**Mac で新しいターミナルを開くたびに**次を実行してください。
->
-> ```bash
-> cd SO101_pickup_tissue && conda activate tissue
-> ```
+> 以後、リポジトリのフォルダで `mise run ...` を実行すれば、環境の有効化は不要です。
 
 ### 手順 2. Claude Code の準備
 
@@ -186,16 +183,15 @@ ssh pi@raspberrypi.local               # ユーザー名とホスト名は自分
 Pi で実行します。
 
 ```bash
-# 1. Miniforge
-wget "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
-bash Miniforge3-$(uname)-$(uname -m).sh          # 終わったら一度ログアウトして入り直す
+# 1. このリポジトリを取得して mise を入れる (LeRobot も pixi が同じ版で入れる)
+curl https://mise.run | sh
+echo 'eval "$(~/.local/bin/mise activate bash)"' >> ~/.bashrc    # 実行後、ログインし直す
+git clone https://github.com/Junhand/SO101_pickup_tissue.git
+cd SO101_pickup_tissue && mise trust && mise install
+mise run pi:setup                       # Python 環境と YDLIDAR SDK (数分〜十数分)
 
-# 2. Mac と同じ版の LeRobot
-conda create -y -n lerobot python=3.12
-conda activate lerobot
-GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/huggingface/lerobot.git
-cd lerobot && git checkout 7957d4e2dc54e6a5c896986f9c85b0073cbd5fd5
-pip install -e ".[lekiwi]"
+# 2. 以降の lerobot-* コマンドは、このリポジトリのフォルダで pixi の環境を通して実行する
+alias lr='pixi run --manifest-path ~/SO101_pickup_tissue/pi/pixi.toml'
 
 # 3. モーター基板のポートを調べる (例: /dev/ttyACM0)
 lerobot-find-port
@@ -210,33 +206,25 @@ lerobot-calibrate --robot.type=lekiwi --robot.id=my_follower_kiwi --robot.port=/
 hostname -I
 ```
 
-**このリポジトリを Pi にも取得します** (Pi 側のコードは `pi/` にあります。Mac で更新したら Pi で `git pull` するだけで同期できます)。
-
-```bash
-cd ~ && git clone https://github.com/Junhand/SO101_pickup_tissue.git
-cd SO101_pickup_tissue
-conda activate lerobot
-./pi/setup_pi.sh            # pyzmq・RealSense・Orbbec・YDLIDAR SDK を導入。入らないものは表示される手順で入れる
-```
-
-> `pi/setup_pi.sh` の後は、一度ログインし直してください (シリアルポートと USB カメラの権限)。
-> Gemini 360 は `pyorbbecsdk` の **v2 系**が必要です。LiDAR は `/dev/ttyUSB0` などに現れます (`ls /dev/ttyUSB*`)。
+> `mise run pi:setup` の後は、一度ログインし直してください (シリアルポートと USB カメラの権限: `id` に `dialout` と `video`)。
+> Gemini は `pyorbbecsdk` の **v2 系** (`pyorbbecsdk2`) を pixi が入れます。LiDAR は `/dev/ttyUSB0` などに現れます (`ls /dev/ttyUSB*`)。
+> Mac で更新したら、Pi で `git pull && mise run pi:setup` するだけで同期できます。
 
 **ホストを起動します** (以後、使うたびに実行して、起動したままにします。ターミナル 1)。
-手首のカメラは Gemini 360 を下のセンサー配信で送るので、`lekiwi_host` にはカメラを渡しません。
+手首のカメラ (Gemini 305) は下のセンサー配信で送るので、`lekiwi_host` にはカメラを渡しません。
 
 ```bash
-cd ~/SO101_pickup_tissue && conda activate lerobot
-PORT=/dev/ttyACM0 ./pi/run_host.sh
+cd ~/SO101_pickup_tissue
+PORT=/dev/ttyACM0 mise run pi:host
 ```
 
 ### 手順 4. センサーの配信 (Pi)
 
-D435 (前面)・Gemini 360 (アーム)・LiDAR (上部) は、すべて Pi に USB で接続し、Pi から Mac へ配信します (ターミナル 2、Pi)。
+D435 (前面)・Gemini 305 (アーム)・LiDAR (上部) は、すべて Pi に USB で接続し、Pi から Mac へ配信します (ターミナル 2、Pi)。
 
 ```bash
-cd ~/SO101_pickup_tissue && conda activate lerobot
-LIDAR_PORT=/dev/ttyUSB0 ./pi/run_sensors.sh        # 全部。一部だけ: SENSORS="d435 lidar" ./pi/run_sensors.sh
+cd ~/SO101_pickup_tissue
+LIDAR_PORT=/dev/ttyUSB0 mise run pi:sensors        # 全部。一部だけ: SENSORS="d435 lidar" mise run pi:sensors
 ```
 
 `配信開始: d435 ...` のように表示されれば成功です。センサーが止まったときは自動で作り直します。
@@ -245,7 +233,7 @@ LIDAR_PORT=/dev/ttyUSB0 ./pi/run_sensors.sh        # 全部。一部だけ: SENS
 Mac で受信を確認します (腕は動きません)。`output/sensor_*.png` に画像が保存されます。
 
 ```bash
-python scripts/check_sensors.py
+mise run sensors
 ```
 
 - **D435 を前面に取り付けたら**、腕と、大豆を置く床の両方が見える向きにします。カメラは台車に固定されるので、**取り付け位置を変えたときだけ**手順 7 をやり直します。
@@ -264,7 +252,7 @@ python scripts/check_sensors.py
 **5-2. 静止姿勢**: 腕を折りたたんだ状態で実行します (動きません)。
 
 ```bash
-python scripts/manual.py
+mise run manual
 ```
 
 ```
@@ -281,7 +269,7 @@ arm> look
 **5-3. 何も挟まず閉じたときの爪の値**: ここから腕が動きます。`estop.py` を開いてください。
 
 ```bash
-python scripts/manual.py --allow-motion
+mise run manual -- --allow-motion
 ```
 
 ```
@@ -329,7 +317,7 @@ lerobot-calibrate --teleop.type=so100_leader --teleop.port=/dev/tty.usbmodemXXXX
 腕を「掴んで持ち上げた姿勢」にします。`move` の 3 番目の値は **`floor_z` + 0.10** です。
 
 ```bash
-python scripts/manual.py --allow-motion
+mise run manual -- --allow-motion
 ```
 
 ```
@@ -342,7 +330,7 @@ arm> quit            # 「このまま終了しますか」には y
 録画中はロボットがリーダーアームと同じに動きます。
 
 ```bash
-python scripts/record_drop.py --leader-port /dev/tty.usbmodemXXXX
+mise run record-drop -- --leader-port /dev/tty.usbmodemXXXX
 ```
 
 1. 腕を背中の箱の上へ運ぶ (カメラや車体に当てないように、ゆっくり)
@@ -353,7 +341,7 @@ python scripts/record_drop.py --leader-port /dev/tty.usbmodemXXXX
 `config.json` の `arm.drop_start_t` は `0.0` のままにします。再生して確認します。
 
 ```bash
-python scripts/manual.py --allow-motion
+mise run manual -- --allow-motion
 ```
 
 ```
@@ -369,7 +357,7 @@ arm> quit
 腕の前方 60cm ほどから物をどかし、腕を静止姿勢にして、`estop.py` を開いてから実行します。
 
 ```bash
-python scripts/calibrate.py --auto --allow-motion
+mise run calibrate -- --auto --allow-motion
 ```
 
 あなたの操作は 1 回だけです。
@@ -391,9 +379,9 @@ python scripts/calibrate.py --auto --allow-motion
 - Claude の呼び出しは約 40 回です (定額プランの利用枠を使います)。
 - Claude が判断できない、または呼び出せない場合は中止します。
 - 失敗した場合は `output/handeye_*.png` を確認してください。緑の枠が大豆に合っている必要があります。
-- 不合格が続く場合は、検出だけ SAM3.1 にします: `python scripts/calibrate.py --auto --allow-motion --detector sam`
+- 不合格が続く場合は、検出だけ SAM3.1 にします: `mise run calibrate -- --auto --allow-motion --detector sam`
 - 腕が写る範囲が違う場合は、`config.json` の `calibration_roi` (画像上の x1, y1, x2, y2) を調整します。
-- Claude を使わず自分の目で確認する場合は、`python scripts/calibrate.py` を実行します。
+- Claude を使わず自分の目で確認する場合は、`mise run calibrate` を実行します。
 - **D435 の取り付けを動かしたら、この手順と手順 8 をやり直してください。** (D435 は台車に固定なので、台車を動かしただけなら不要)
 
 ### 手順 8. 掴み位置を覚えさせる (Claude が実施。3 か所以上)
@@ -402,7 +390,7 @@ python scripts/calibrate.py --auto --allow-motion
 掴めた位置を覚えます。`estop.py` を開き、そばで見守ってください。
 
 ```bash
-python scripts/pick.py --allow-motion --learn 3
+mise run pick -- --allow-motion --learn 3
 ```
 
 1. 開始の確認に `y`
@@ -416,7 +404,7 @@ python scripts/pick.py --allow-motion --learn 3
   大豆が動いた可能性があるので記録しません。別の場所に置いてください。
 - この間は、画像を見て直せる量を合計 7cm までに広げています (ふだんは 5cm)。
 - 3 回続けて失敗すると終了します。うまくいかない場合は、手動で覚えさせることもできます:
-  `python scripts/manual.py --allow-motion` の `pick` (真上で `w` 前 / `s` 後 / `a` 左 / `d` 右に動かして Enter)。
+  `mise run manual -- --allow-motion` の `pick` (真上で `w` 前 / `s` 後 / `a` 左 / `d` 右に動かして Enter)。
 - 記録の一覧は `manual.py` の `points`、最後の記録の削除は `unteach` です。
 
 大豆が検出されない場合は、`output/localize_ir.png` を見て、置いた場所が `config.json` の
@@ -425,7 +413,7 @@ python scripts/pick.py --allow-motion --learn 3
 最後に確認します。
 
 ```bash
-python scripts/check_setup.py
+mise run check
 ```
 
 ---
@@ -434,21 +422,21 @@ python scripts/check_setup.py
 
 | ターミナル | 場所 | コマンド |
 | --- | --- | --- |
-| 1 | Pi | `PORT=/dev/ttyACM0 ./pi/run_host.sh` |
-| 2 | Pi | `./pi/run_sensors.sh` |
-| 3 | Mac | `python scripts/estop.py` |
+| 1 | Pi | `PORT=/dev/ttyACM0 mise run pi:host` |
+| 2 | Pi | `mise run pi:sensors` |
+| 3 | Mac | `mise run estop` |
 | 4 | Mac | 下のコマンド |
 
 **初回は、区切りごとに確認する形で 1 回試してください。**
 
 ```bash
-python scripts/pick.py --allow-motion
+mise run pick -- --allow-motion
 ```
 
 問題がなければ、動画と同じ自動実行です。
 
 ```bash
-python scripts/pick.py --allow-motion --auto --watch --count 10 --fast --speed 1.2
+mise run pick -- --allow-motion --auto --watch --count 10 --fast --speed 1.2
 ```
 
 1. 開始の確認に `y`
@@ -479,14 +467,45 @@ python scripts/pick.py --allow-motion --auto --watch --count 10 --fast --speed 1
 
 Claude の呼び出しは、`--fast` で一度で掴める場合に 3 回です。位置を直すと増えます。画像を見て位置を直す回数は、下ろす途中の高さごとに最大 50 回です (1 回の確認は数秒かかります)。
 
+## mise と pixi の使い方
+
+| ツール | 役割 | 設定ファイル |
+| --- | --- | --- |
+| [mise](https://mise.jdx.dev/) | ツールの版 (pixi) を固定し、**実行コマンドの入口**になる (`mise run ...`) | `mise.toml` |
+| [pixi](https://pixi.sh/) | Python と依存ライブラリの**環境**を作り、版を `pixi.lock` に固定する | Mac: `pixi.toml` / Pi: `pi/pixi.toml` |
+
+conda や `conda activate` は使いません。環境は `.pixi/` (Pi は `pi/.pixi/`) に作られ、`mise run` が自動で使います。
+
+```bash
+mise tasks                                 # 使えるコマンドの一覧
+mise run setup                             # Mac: 環境を作る (2 回目以降は差分だけ)
+mise run pick -- --allow-motion --auto     # -- の後ろは、そのまま scripts/pick.py に渡る
+mise run pi:setup                          # Pi: 環境と YDLIDAR SDK
+```
+
+| コマンド | 内容 |
+| --- | --- |
+| `mise run setup` / `check` / `sensors` | Mac の環境作成 / 初期設定の確認 / Pi のセンサーの受信確認 |
+| `mise run pick` / `estop` / `manual` / `calibrate` / `record-drop` | `scripts/` の各コマンド (引数は `--` の後ろ) |
+| `mise run test` | 実機なしの動作テスト |
+| `mise run pi:setup` / `pi:host` / `pi:sensors` | Pi の環境作成 / `lekiwi_host` / センサー配信 |
+
+よく使う操作:
+
+- **ライブラリを足す**: `pixi add --pypi <名前>` (Pi は `--manifest-path pi/pixi.toml` を付ける)。`pixi.toml` と `pixi.lock` をコミットします。
+- **環境の中でコマンドを実行**: `pixi run python -c "import lerobot"`。対話の環境に入るなら `pixi shell`。
+- **LeRobot の版を変える**: `pixi.toml` と `pi/pixi.toml` の `rev` を**同じ値**にします (Mac のクライアントと Pi のホストは同じ版が安全)。
+- **環境を作り直す**: `rm -rf .pixi && mise run setup`。
+- **mise が「信頼されていない」と言う**: `mise trust` を一度実行します。
+
 ## 困ったとき
 
 | 症状 | 確認すること |
 | --- | --- |
 | `RealSense サーバーから応答がありません` | ターミナル 2 が起動しているか |
-| `…の配信から応答がありません` | Pi で `./pi/run_sensors.sh` が起動中か。Pi の IP、ファイアウォール、`sensors.host` |
+| `…の配信から応答がありません` | Pi で `mise run pi:sensors` が起動中か。Pi の IP、ファイアウォール、`sensors.host` |
 | センサーの配信が何度も再起動する | センサーを抜き差しする。USB 3 のケーブルか。Pi の電源が足りているか (D435 と Gemini は電力を使う) |
-| `LiDAR: 作業範囲に物があります` で止まる | 前方 `stop_radius_m` 以内に物がないか。車体が写る角度を `ignore_deg` に。確認後 `python scripts/estop.py --off` |
+| `LiDAR: 作業範囲に物があります` で止まる | 前方 `stop_radius_m` 以内に物がないか。車体が写る角度を `ignore_deg` に。確認後 `mise run estop -- --off` |
 | `データが古い/時刻がずれています` | Mac と Pi の時計を合わせる (`timedatectl` で NTP を有効に) |
 | `関節値が取得できません` / Pi に接続できない | `lekiwi_host` が起動中か、`remote_ip` が正しいか、`ping` が通るか |
 | `大豆を特定できません` | `output/localize_ir.png` を見て、`detect_roi` の中に置かれているか |
@@ -495,20 +514,20 @@ Claude の呼び出しは、`--fast` で一度で掴める場合に 3 回です�
 | `追従ずれが大きいので中止しました` | 何かに当たっていないか。`--speed` を下げる |
 | 毎回同じ方向にずれて掴めない | 手順 8 の記録を増やす (`--learn`)。間違った記録は `manual.py` の `unteach` で削除 |
 | `claude -p が失敗しました` | `claude` を起動してログインと利用枠を確認する |
-| `緊急停止中です (STOP)` | `python scripts/estop.py --off` |
+| `緊急停止中です (STOP)` | `mise run estop -- --off` |
 
 ## フォルダ構成
 
 ```
 SO101_pickup_tissue/
 ├── pi/                      Raspberry Pi で動かすもの (git clone して使う)
-│   ├── sensor_server.py     D435 / Gemini 360 / LiDAR の配信
-│   ├── run_sensors.sh       センサー配信を全部起動
-│   ├── run_host.sh          lekiwi_host の起動
-│   └── setup_pi.sh          Pi の準備
+│   ├── sensor_server.py     D435 / Gemini 305 / LiDAR の配信
+│   ├── run_sensors.sh       センサー配信を全部起動 (mise run pi:sensors)
+│   ├── build_ydlidar.sh     YDLIDAR SDK のビルド
+│   └── pixi.toml / pixi.lock  Pi の Python 環境
 ├── scripts/                 実行するコマンド
 │   ├── pick.py              大豆を掴んで箱に入れる
-│   ├── check_sensors.py     Pi のセンサー (D435 / Gemini 360 / LiDAR) の受信確認
+│   ├── check_sensors.py     Pi のセンサー (D435 / Gemini 305 / LiDAR) の受信確認
 │   ├── estop.py             緊急停止
 │   ├── manual.py            腕の手動操作 (初期設定と確認)
 │   ├── record_drop.py       落とす動作の録画
@@ -528,17 +547,17 @@ SO101_pickup_tissue/
 ├── media/                   デモ動画
 ├── tests/test_offline.py    実機なしの動作テスト: python tests/test_offline.py
 ├── config.example.json      設定のひな形
-├── setup.sh                 Mac の準備
-└── requirements.txt / constraints.txt   ライブラリと版
+├── mise.toml                ツールの版 (pixi) と実行コマンド
+└── pixi.toml / pixi.lock    Mac の Python 環境と、固定した版
 
-実行すると作られる (Git には含めない): config.json, data/, output/, third_party/
+実行すると作られる (Git には含めない): config.json, data/, output/, .pixi/
 ```
 
 ## 利用しているものと参考
 
 | 名前 | 使い方 |
 | --- | --- |
-| [huggingface/lerobot](https://github.com/huggingface/lerobot) (Apache-2.0) | ロボットとの通信と制御。`setup.sh` が取得 |
+| [huggingface/lerobot](https://github.com/huggingface/lerobot) (Apache-2.0) | ロボットとの通信と制御。pixi が固定した版を取得 |
 | [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) (Apache-2.0) | アームの URDF ([出典](assets/NOTICE.md)) |
 | [SAM3.1 (MLX 版)](https://huggingface.co/mlx-community/sam3.1-bf16) | 大豆の検出。初回に自動で取得。利用条件は配布ページを参照 |
 | [NVIDIA GEAR ASPIRE](https://research.nvidia.com/labs/gear/aspire/)、[FaBoAI/Tazuna](https://github.com/FaBoAI/Tazuna)、[google-deepmind/robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) | 設計の参考 (腕を開閉する中間姿勢は antigravity プラグインに由来)。実行には不要 |

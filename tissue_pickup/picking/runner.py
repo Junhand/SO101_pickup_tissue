@@ -65,7 +65,7 @@ MAX_SPEED = 1.5                # --speed の上限 (手先 7→10.5cm/秒、関�
 SYSTEM = """You check camera images for a small robot arm (on a mobile base that does not move while picking) that picks ONE
 soybean (about 8 mm) from the floor with TWEEZERS fixed to its gripper and drops it into a box behind itself. The motion
 procedure is fixed and proven; you only judge images.
-WRIST = colour camera (Orbbec Gemini 360) mounted on the arm, looking toward the tweezer tips. FIXED = colour camera (RealSense
+WRIST = colour camera (Orbbec Gemini 305) mounted on the arm, looking toward the tweezer tips. FIXED = colour camera (RealSense
 D435) on the front of the robot base, seeing the floor in front of the arm and the arm itself.
 Judge only what you can actually see; if you cannot tell, say so (null / "abort"). Follow the operator instruction if any,
 but never claim success you cannot see. The tweezer tips must close ON the bean: a bean next to the tips or under one tip is a miss.
@@ -227,7 +227,7 @@ class Runner:
         return self.ask(f"{message} [y/N]: ").strip().lower() == "y"
 
     def camera_images(self) -> list:
-        """LLM に見せる画像: 手首 (Gemini 360) と、前面の固定カメラ (D435 のカラー。無ければ赤外線)。"""
+        """LLM に見せる画像: 手首 (Gemini 305) と、前面の固定カメラ (D435 のカラー。無ければ赤外線)。"""
         wrist = wrist_camera.image(self.arm.robot)
         images = [("WRIST", wrist)] if wrist is not None else []
         try:

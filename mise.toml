@@ -1,0 +1,59 @@
+# ツールの版 (pixi) と、実行コマンドの入口。使い方は README の「mise と pixi」。
+#   Mac : mise run setup / pick / estop ...      Pi : mise run pi:setup / pi:host / pi:sensors
+min_version = "2024.12.0"
+
+[tools]
+pixi = "0.87.0"
+
+[env]
+GIT_LFS_SKIP_SMUDGE = "1"   # LeRobot のテスト用の大きなファイルは取得しない
+
+# ---------------------------------------------------------------- Mac
+[tasks.setup]
+description = "Mac: Python 環境を作り、config.json を用意する"
+run = ["pixi install", "mkdir -p data", "test -f config.json || cp config.example.json config.json"]
+
+[tasks.check]
+description = "Mac: 初期設定がそろっているか確認 (腕は動かない)"
+run = "pixi run python scripts/check_setup.py"
+
+[tasks.sensors]
+description = "Mac: Pi のセンサー (D435 / Gemini / LiDAR) の受信確認 (腕は動かない)"
+run = "pixi run python scripts/check_sensors.py"
+
+[tasks.estop]
+description = "Mac: 緊急停止 (腕が動くときは別のターミナルで開いておく)"
+run = "pixi run python scripts/estop.py"
+
+[tasks.pick]
+description = "Mac: 大豆を掴んで箱に入れる (例: mise run pick -- --allow-motion --auto --watch --count 10)"
+run = "pixi run python scripts/pick.py"
+
+[tasks.manual]
+description = "Mac: 腕の手動操作 (初期設定と確認)"
+run = "pixi run python scripts/manual.py"
+
+[tasks.calibrate]
+description = "Mac: カメラと腕の位置合わせ"
+run = "pixi run python scripts/calibrate.py"
+
+[tasks.record-drop]
+description = "Mac: 箱へ落とす動作の録画"
+run = "pixi run python scripts/record_drop.py"
+
+[tasks.test]
+description = "実機なしの動作テスト"
+run = "pixi run python tests/test_offline.py"
+
+# ---------------------------------------------------------------- Raspberry Pi
+[tasks."pi:setup"]
+description = "Pi: Python 環境と YDLIDAR SDK を用意する"
+run = ["pixi install --manifest-path pi/pixi.toml", "pixi run --manifest-path pi/pixi.toml build-ydlidar"]
+
+[tasks."pi:host"]
+description = "Pi: lekiwi_host (腕と台車のモーター) を起動。PORT=/dev/ttyACM0"
+run = "pixi run --manifest-path pi/pixi.toml python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=${ROBOT_ID:-my_follower_kiwi} --robot.port=${PORT:-/dev/ttyACM0} --robot.cameras='{}' --host.connection_time_s=86400"
+
+[tasks."pi:sensors"]
+description = "Pi: D435 / Gemini / LiDAR の配信を起動 (SENSORS=\"d435 lidar\" で一部だけ。LIDAR_PORT, BIND)"
+run = "bash pi/run_sensors.sh"

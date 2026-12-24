@@ -1,5 +1,5 @@
 """
-sensors.py — Pi の pi/sensor_server.py (D435 / Gemini 360 / LiDAR) から最新データを受け取る。
+sensors.py — Pi の pi/sensor_server.py (D435 / Gemini 305 / LiDAR) から最新データを受け取る。
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 sensor_server.py — Raspberry Pi で動かし、センサーの最新データを LAN 経由で Mac に配信する。
 
     python pi/sensor_server.py d435      # ロボット前面の RealSense D435 (深度 + 赤外線 + カラー)  既定ポート 5600
-    python pi/sensor_server.py gemini    # アームの Orbbec Gemini 360 (カラー + 深度)              既定ポート 5601
+    python pi/sensor_server.py gemini    # アームの Orbbec Gemini 305 (カラー + 深度)              既定ポート 5601
     python pi/sensor_server.py lidar     # 上部の YDLIDAR T-mini Plus (1 回転ぶんの距離)           既定ポート 5602
 
 通常は pi/run_sensors.sh が 3 つとも起動する。受け付ける要求は「最新データを返す」のみ (REQ/REP)。
@@ -66,9 +66,9 @@ def open_d435(width=640, height=480, fps=15):
     return header, grab
 
 
-# ---------------------------------------------------------------- Gemini 360
+# ---------------------------------------------------------------- Gemini 305
 def open_gemini():
-    """Orbbec SDK (pyorbbecsdk v2) でカラーと深度を取る。Gemini 360 には v2 系が必要。"""
+    """Orbbec SDK (pyorbbecsdk v2) でカラーと深度を取る。Gemini 305 は Orbbec SDK v2 系 (pyorbbecsdk2) を使う。"""
     import cv2
     import numpy as np
     from pyorbbecsdk import Config, OBFormat, OBSensorType, Pipeline
@@ -84,7 +84,7 @@ def open_gemini():
         print(f"Gemini: 深度を有効にできません ({e})。カラーのみ配信します", flush=True)
         depth_profile = None
     pipe.start(cfg)
-    header = {"ok": True, "serial": "gemini360", "has_depth": depth_profile is not None}
+    header = {"ok": True, "serial": "gemini305", "has_depth": depth_profile is not None}
     if depth_profile is not None:
         try:
             intr = depth_profile.get_intrinsic()

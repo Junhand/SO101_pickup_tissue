@@ -30,7 +30,7 @@ def main() -> None:
     results.append(report(bool(ip) and "X" not in ip, 'config.json の "remote_ip"', "手順 5"))
     from tissue_pickup import sensors
 
-    for name, label in (("d435", "前面 D435"), ("gemini", "手首 Gemini 360"), ("lidar", "LiDAR T-mini Plus")):
+    for name, label in (("d435", "前面 D435"), ("gemini", "手首 Gemini 305"), ("lidar", "LiDAR T-mini Plus")):
         try:
             sensors.fetch(name)
             results.append(report(True, f"Pi の配信: {label}"))

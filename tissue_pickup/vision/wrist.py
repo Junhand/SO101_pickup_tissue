@@ -1,5 +1,5 @@
 """
-wrist.py — アームに付けた Gemini 360 のカラー画像 (Pi の pi/sensor_server.py gemini)。
+wrist.py — アームに付けた Gemini 305 のカラー画像 (Pi の pi/sensor_server.py gemini)。
 届かないときは、lekiwi_host の "wrist" カメラ (あれば) に切り替える。
 """
 

@@ -44,7 +44,7 @@ def claude_model(override: str = "") -> str:
 
 
 def sensor_host(override: str | None = None) -> str:
-    """D435 / Gemini 360 / LiDAR を配信している Pi のアドレス。sensors.host が空なら remote_ip と同じ。"""
+    """D435 / Gemini 305 / LiDAR を配信している Pi のアドレス。sensors.host が空なら remote_ip と同じ。"""
     return str(load().get("sensors", {}).get("host") or "") or remote_ip(override)
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-Pi の 3 つのセンサー (D435 / Gemini 360 / LiDAR) の受信を確認し、画像を output/ に保存する (腕は動かさない)。
+Pi の 3 つのセンサー (D435 / Gemini 305 / LiDAR) の受信を確認し、画像を output/ に保存する (腕は動かさない)。
 
     python scripts/check_sensors.py
 """

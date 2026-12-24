@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# YDLIDAR SDK を取得してビルドし、pixi の環境に入れる (sudo 不要)。`mise run pi:setup` から呼ばれる。
+set -euo pipefail
+python -c "import ydlidar" 2>/dev/null && { echo "ydlidar は導入済みです"; exit 0; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git clone -q --depth 1 https://github.com/YDLIDAR/YDLidar-SDK.git "$tmp/sdk"
+mkdir "$tmp/sdk/build"
+(cd "$tmp/sdk/build" && cmake .. -DCMAKE_INSTALL_PREFIX="$CONDA_PREFIX" && make -j3 && make install)
+(cd "$tmp/sdk" && CMAKE_PREFIX_PATH="$CONDA_PREFIX" python -m pip install .)
+python -c "import ydlidar; print('✅ ydlidar')"
