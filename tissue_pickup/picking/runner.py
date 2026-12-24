@@ -37,7 +37,7 @@ from tissue_pickup import safety
 _T = config.TARGET
 HOVER_Z, MID_Z, GRASP_Z = (round(config.FLOOR_Z + float(_T.get(k, d)), 4) for k, d in
                            (("hover_h_m", 0.07), ("mid_h_m", 0.03), ("grasp_h_m", 0.006)))
-PITCH = 85.0                   # 爪の下向き角度 [度]
+PITCH = 90.0                   # 爪 (ピンセット) の向き [度]。90 = 真下。ピンセットは手先より 5.6cm 長いので、真下から傾くと先端が前後にずれる (5° で約 5mm)
 NUDGE_M, MAX_ADJUST_M = 0.001, 0.03  # 修正量の単位 (1mm) と、学習した目標からの修正の合計の上限 [m]
 STEP_MAX_M = 0.006             # 画像を見て 1 回に動かす上限 (大豆は数 mm の精度が要る)
 PROBE_M = 0.01                 # 向きを覚えるために試しに動かす量
