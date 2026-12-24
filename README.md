@@ -225,7 +225,7 @@ D435 (前面)・Gemini 305 (アーム)・LiDAR (上部) は、すべて Pi に U
 
 ```bash
 cd ~/SO101_pickup_tissue
-mise run pi:sensors                                # 全部 (LiDAR のポートは自動。変えるなら LIDAR_PORT=...)。一部だけ: SENSORS="d435 lidar" mise run pi:sensors
+LIDAR_PORT=/dev/ttyUSB0 mise run pi:sensors        # 全部。一部だけ: SENSORS="d435 lidar" mise run pi:sensors
 ```
 
 `配信開始: d435 ...` のように表示されれば成功です。センサーが止まったときは自動で作り直します。
