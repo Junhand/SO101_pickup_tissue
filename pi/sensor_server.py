@@ -128,7 +128,7 @@ def open_gemini(width=640, height=480, fps=15):
         if d is not None:
             arr = np.frombuffer(d.get_data(), np.uint16).reshape(d.get_height(), d.get_width())
             out["depth"] = arr.copy()
-            header["depth_scale"] = float(d.get_depth_scale())  # 画素の値 × これ = m
+            header["depth_scale"] = float(d.get_depth_scale()) / 1000.0  # Orbbec の係数は mm 単位。画素の値 × これ = m
         return out
 
     return header, grab, pipe.stop
