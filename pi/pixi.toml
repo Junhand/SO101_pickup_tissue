@@ -7,7 +7,8 @@ platforms = ["linux-aarch64"]
 [dependencies]
 python = "3.12.*"
 pip = "*"
-setuptools = "<81"   # LeRobot の条件
+setuptools = "<81"   # LeRobot の条件 (pip が conda 側で引き込む版が新しすぎるため)
+packaging = "<26"
 # YDLIDAR SDK のビルド用 (SDK の CMakeLists は cmake 4 に対応していない)
 cmake = "<4"
 make = "*"
