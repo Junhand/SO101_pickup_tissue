@@ -28,4 +28,4 @@ pyrealsense2 = "*"
 pyorbbecsdk2 = "*"
 
 [tasks]
-build-ydlidar = "bash pi/build_ydlidar.sh"
+build-ydlidar = "bash build_ydlidar.sh"   # タスクは pi/ で実行される
