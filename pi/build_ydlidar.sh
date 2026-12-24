@@ -8,5 +8,5 @@ trap 'rm -rf "$tmp"' EXIT
 git clone -q --depth 1 https://github.com/YDLIDAR/YDLidar-SDK.git "$tmp/sdk"
 mkdir "$tmp/sdk/build"
 (cd "$tmp/sdk/build" && cmake .. -DCMAKE_INSTALL_PREFIX="$CONDA_PREFIX" && make -j3 && make install)
-(cd "$tmp/sdk" && CMAKE_PREFIX_PATH="$CONDA_PREFIX" python -m pip install .)
+(cd "$tmp/sdk" && CMAKE_PREFIX_PATH="$CONDA_PREFIX" python -m pip install --no-build-isolation .)   # 隔離環境には pixi の cmake が見えないため
 python -c "import ydlidar; print('✅ ydlidar')"
