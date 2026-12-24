@@ -208,6 +208,7 @@ hostname -I
 
 > `mise run pi:setup` の後は、一度ログインし直してください (シリアルポートと USB カメラの権限: `id` に `dialout` と `video`)。
 > Gemini は `pyorbbecsdk` の **v2 系** (`pyorbbecsdk2`) を pixi が入れます。LiDAR は `/dev/ttyUSB0` などに現れます (`ls /dev/ttyUSB*`)。
+> Gemini を使うために、**一度だけ** `mise run pi:udev` (sudo) を実行し、Gemini の USB を挿し直します (権限の設定)。
 > Mac で更新したら、Pi で `git pull && mise run pi:setup` するだけで同期できます。
 
 **ホストを起動します** (以後、使うたびに実行して、起動したままにします。ターミナル 1)。
@@ -224,7 +225,7 @@ D435 (前面)・Gemini 305 (アーム)・LiDAR (上部) は、すべて Pi に U
 
 ```bash
 cd ~/SO101_pickup_tissue
-LIDAR_PORT=/dev/ttyUSB0 mise run pi:sensors        # 全部。一部だけ: SENSORS="d435 lidar" mise run pi:sensors
+mise run pi:sensors                                # 全部 (LiDAR のポートは自動。変えるなら LIDAR_PORT=...)。一部だけ: SENSORS="d435 lidar" mise run pi:sensors
 ```
 
 `配信開始: d435 ...` のように表示されれば成功です。センサーが止まったときは自動で作り直します。
@@ -488,7 +489,7 @@ mise run pi:setup                          # Pi: 環境と YDLIDAR SDK
 | `mise run setup` / `check` / `sensors` | Mac の環境作成 / 初期設定の確認 / Pi のセンサーの受信確認 |
 | `mise run pick` / `estop` / `manual` / `calibrate` / `record-drop` | `scripts/` の各コマンド (引数は `--` の後ろ) |
 | `mise run test` | 実機なしの動作テスト |
-| `mise run pi:setup` / `pi:host` / `pi:sensors` | Pi の環境作成 / `lekiwi_host` / センサー配信 |
+| `mise run pi:setup` / `pi:udev` / `pi:host` / `pi:sensors` | Pi の環境作成 / Gemini の権限設定 (一度だけ) / `lekiwi_host` / センサー配信 |
 
 よく使う操作:
 

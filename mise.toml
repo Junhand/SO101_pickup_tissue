@@ -50,6 +50,10 @@ run = "pixi run python tests/test_offline.py"
 description = "Pi: Python 環境と YDLIDAR SDK を用意する"
 run = ["pixi install --manifest-path pi/pixi.toml", "pixi run --manifest-path pi/pixi.toml build-ydlidar"]
 
+[tasks."pi:udev"]
+description = "Pi: Gemini を一般ユーザーで開く udev ルールを入れる (sudo)"
+run = "bash pi/install_udev.sh"
+
 [tasks."pi:host"]
 description = "Pi: lekiwi_host (腕と台車のモーター) を起動。PORT=/dev/ttyACM0"
 run = "pixi run --manifest-path pi/pixi.toml python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=${ROBOT_ID:-my_follower_kiwi} --robot.port=${PORT:-/dev/ttyACM0} --robot.cameras='{}' --host.connection_time_s=86400"
