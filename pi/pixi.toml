@@ -9,8 +9,7 @@ python = "3.12.*"
 pip = "*"
 setuptools = "<81"   # LeRobot の条件 (pip が conda 側で引き込む版が新しすぎるため)
 packaging = "<26"
-# YDLIDAR SDK のビルド用 (SDK の CMakeLists は cmake 4 に対応していない)
-cmake = "<4"
+# YDLIDAR SDK のビルド用
 make = "*"
 swig = "*"
 c-compiler = "*"
@@ -20,6 +19,8 @@ git = "*"
 [pypi-dependencies]
 # Mac の pixi.toml と同じ LeRobot の版
 lerobot = { git = "https://github.com/huggingface/lerobot.git", rev = "7957d4e2dc54e6a5c896986f9c85b0073cbd5fd5", extras = ["lekiwi"] }
+# YDLIDAR SDK の CMakeLists は cmake 4 に対応していない (LeRobot が PyPI の cmake 4 を引き込むので、PyPI 側で制限する)
+cmake = "<4"
 numpy = "==2.2.6"
 pyzmq = "==27.1.0"
 pyserial = "*"
