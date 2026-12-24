@@ -12,5 +12,6 @@ trap 'kill "${PIDS[@]}" 2>/dev/null' EXIT INT TERM
 for s in $SENSORS; do
   pixi run --manifest-path pi/pixi.toml python pi/sensor_server.py "$s" --bind "${BIND:-0.0.0.0}" --lidar-port "$LIDAR_PORT" &
   PIDS+=($!)
+  sleep 3   # 起動時の電流が重ならないようにずらす (USB が 600mA に制限されているため)
 done
 wait
