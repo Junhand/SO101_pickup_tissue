@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # YDLIDAR SDK を取得してビルドし、pixi の環境に入れる (sudo 不要)。`mise run pi:setup` から呼ばれる。
 set -euo pipefail
+export CMAKE_POLICY_VERSION_MINIMUM=3.5   # pip のビルド用の cmake (4 系) でも古い CMakeLists を通す
 python -c "import ydlidar" 2>/dev/null && { echo "ydlidar は導入済みです"; exit 0; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
