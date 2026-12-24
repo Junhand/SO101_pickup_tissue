@@ -34,7 +34,8 @@ class ArmConfig:
     pre_park: dict = field(default_factory=lambda: {
         "shoulder_pan": -9.1, "shoulder_lift": -48.0, "elbow_flex": 48.0, "wrist_flex": 20.0, "wrist_roll": 0.0})
     gripper_open: float = 51.0
-    gripper_closed: float = 1.5
+    gripper_closed: float = 0.0        # 閉じる指令。ピンセットは先端が合った後も、さらに閉じる指令を出して、確実に合わせる
+    gripper_min: float = 0.0           # 爪への指令の下限
     gripper_empty_closed: float = 1.5  # 何も挟まず閉じたときの実測値 (config.json で設定する)
     grasp_margin: float = 1.5          # 空閉じの値よりこれ以上開いて止まれば「何か挟んでいる可能性」(実測で調整)
     squeeze: float = 2.0               # 接触位置からさらに閉じる量 (押し込み)。全閉まで締め続けない
@@ -303,7 +304,7 @@ class Arm:
         「接触位置 - squeeze」を保持する (全閉まで締め続けない)。holding は 1 回目の確認で、持ち上げた後に
         verify_grasp でもう一度確認する。"""
         c = self.cfg
-        value = float(np.clip(value, c.gripper_empty_closed - 0.5, c.gripper_open + 5))
+        value = float(np.clip(value, c.gripper_min, c.gripper_open + 5))
         self._start()
         start = self.measured()["gripper"]
         self.grasp = None

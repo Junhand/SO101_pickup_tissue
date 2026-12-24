@@ -376,7 +376,7 @@ mise run manual -- --allow-motion
 
 ```
 arm> ready          # 作業開始の姿勢へ
-arm> close          # 表示される measured の値を arm.gripper_empty_closed に書く
+arm> close          # 何も挟まず、最後まで閉じる (指令 0)。表示される measured の値を arm.gripper_empty_closed に書く (ピンセットで約 2.2)
 arm> open
 ```
 
