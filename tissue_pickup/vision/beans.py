@@ -15,9 +15,9 @@ import numpy as np
 
 BEAN_MM = 8.0
 GRIPPER_TOP_Y = 222     # これより下は、グリッパー本体 (手首カメラに固定) が写る
-HUE = (6, 38)           # OpenCV の色相 (0〜180)。木の床とほぼ同じなので、色相だけでは見分けず、皿の内側に限る
-SAT_MIN = 33            # 皿の影 (彩度 約 25) より高い
-VAL = (120, 222)        # 白い皿 (明度 約 240) より暗い
+HUE = (0, 42)           # OpenCV の色相 (0〜180)。大豆は約 17〜22 (橙)、白い皿は約 96 (青みの白)。皿の上では色相が最も強い手がかり
+SAT_MIN = 18            # 艶で白く飛んだ部分は拾わない (後で、穴埋めでつなぐ)
+VAL_MIN = 100
 DIAM_PX = 24.0          # 大豆 1 粒の直径の目安 [画素] (先端の高さ 1〜2cm で約 22〜28)
 
 
@@ -33,7 +33,7 @@ def masks(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(大豆らしい画素, 皿の内側) の 2 値画像。"""
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    bean = ((h >= HUE[0]) & (h <= HUE[1]) & (s >= SAT_MIN) & (v >= VAL[0]) & (v <= VAL[1])).astype(np.uint8)
+    bean = ((h >= HUE[0]) & (h <= HUE[1]) & (s >= SAT_MIN) & (v >= VAL_MIN)).astype(np.uint8)
     white = ((s < 45) & (v > 200)).astype(np.uint8)
     white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
     # 皿の内側 = 大きな白い領域を、凸包で埋めたもの (中の大豆も含む)。周りの床は、白に囲まれないので入らない
@@ -51,8 +51,8 @@ def local_bean(image: np.ndarray, near: tuple[float, float], radius: float = 60.
     bean, inside = masks(image)
     m = (bean & inside).astype(np.uint8)
     m[GRIPPER_TOP_Y:] = 0
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))   # 艶の穴をつなぐ
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     dist = cv2.GaussianBlur(cv2.distanceTransform(m, cv2.DIST_L2, 5), (0, 0), 1.2)
     k = int(0.8 * diam_px / 2) | 1
     peaks = (dist >= cv2.dilate(dist, np.ones((k, k), np.uint8))) & (dist > 0.30 * diam_px / 2)
@@ -72,7 +72,9 @@ def local_bean(image: np.ndarray, near: tuple[float, float], radius: float = 60.
     others = np.hypot(xs - px, ys - py)
     others = others[others > 0.5]
     free = float(others.min() / diam_px) if others.size else 9.9
-    return Bean(float(cx.mean()), float(cy.mean()), 2.0 * r, free)
+    near_disk = ((xx - px) ** 2 + (yy - py) ** 2 <= (0.6 * diam_px) ** 2) & (m > 0)   # 面積から求めた直径 (山の近くだけ)
+    eq = float(np.sqrt(4 * near_disk.sum() / np.pi))
+    return Bean(float(cx.mean()), float(cy.mean()), max(2.0 * r, eq), free)
 
 
 def draw(image: np.ndarray, beans: list[Bean], target: Bean | None = None) -> np.ndarray:
