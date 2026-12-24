@@ -63,7 +63,7 @@ def open_d435(width=640, height=480, fps=15):
         return {"ir": np.asanyarray(ir.get_data()).copy(), "depth": np.asanyarray(d.get_data()).copy(),
                 "color": np.asanyarray(c.get_data()).copy()}
 
-    return header, grab
+    return header, grab, pipe.stop
 
 
 # ---------------------------------------------------------------- Gemini 305
