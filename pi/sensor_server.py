@@ -72,7 +72,7 @@ def open_gemini(width=640, height=480, fps=15):
     """Orbbec SDK (pyorbbecsdk v2) でカラーと深度を取る。Gemini 305 は Orbbec SDK v2 系 (pyorbbecsdk2) を使う。"""
     import cv2
     import numpy as np
-    from pyorbbecsdk import Config, OBFormat, OBSensorType, Pipeline
+    from pyorbbecsdk import AlignFilter, Config, OBFormat, OBSensorType, OBStreamType, Pipeline
 
     pipe = Pipeline()
     cfg = Config()
@@ -94,6 +94,8 @@ def open_gemini(width=640, height=480, fps=15):
         print(f"Gemini: 深度を有効にできません ({e})。カラーのみ配信します", flush=True)
         depth_profile = None
     pipe.start(cfg)
+    # Gemini はカラーと深度が別のカメラで、画素の位置が合わない。深度をカラー画像の座標に合わせる (ソフトウェア)
+    align = AlignFilter(align_to_stream=OBStreamType.COLOR_STREAM)
     header = {"ok": True, "serial": "gemini305", "has_depth": depth_profile is not None}
     if depth_profile is not None:
         try:
@@ -120,6 +122,10 @@ def open_gemini(width=640, height=480, fps=15):
         frames = pipe.wait_for_frames(200)
         if frames is None:
             return None
+        if depth_profile is not None:
+            aligned = align.process(frames)
+            if aligned is not None:
+                frames = aligned.as_frame_set()
         c = frames.get_color_frame()
         if c is None:
             return None
