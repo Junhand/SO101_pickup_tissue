@@ -10,6 +10,13 @@
   "floor_z": -0.10,
   "detect_roi": [120, 180, 520, 440],
   "calibration_roi": [150, 130, 540, 440],
+  // Pi のセンサー配信 (pi/run_sensors.sh)。host が空なら remote_ip を使う
+  "sensors": {"host": "", "d435_port": 5600, "gemini_port": 5601, "lidar_port": 5602},
+  // 掴む物 (ピンセットで掴む大豆)。size_m = 実寸の長辺の範囲、height_m = 大豆の厚み、*_h_m = 床からのピンセット先端の高さ
+  "target": {"name": "soybean", "prompts": ["soybean", "small bean"], "size_m": [0.004, 0.016], "height_m": 0.008,
+             "hover_h_m": 0.07, "mid_h_m": 0.03, "grasp_h_m": 0.006},
+  // 上部の LiDAR による侵入監視。yaw_deg = LiDAR の 0 度がロボット正面から何度ずれているか (反時計回りが正)
+  "lidar": {"enabled": true, "yaw_deg": 0.0, "sector_deg": [-70, 70], "stop_radius_m": 0.5, "min_range_m": 0.12, "ignore_deg": []},
   "arm": {
     "rest": {"shoulder_pan": -9.1, "shoulder_lift": -102.2, "elbow_flex": 96.4, "wrist_flex": 73.9, "wrist_roll": 3.2},
     "gripper_empty_closed": 1.5,

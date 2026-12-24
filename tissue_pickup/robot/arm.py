@@ -36,11 +36,11 @@ class ArmConfig:
     gripper_open: float = 51.0
     gripper_closed: float = 1.5
     gripper_empty_closed: float = 1.5  # 何も挟まず閉じたときの実測値 (config.json で設定する)
-    grasp_margin: float = 3.0          # 空閉じの値よりこれ以上開いて止まれば「何か挟んでいる可能性」(実測で調整)
-    squeeze: float = 4.0               # 接触位置からさらに閉じる量 (押し込み)。全閉まで締め続けない
+    grasp_margin: float = 1.5          # 空閉じの値よりこれ以上開いて止まれば「何か挟んでいる可能性」(実測で調整)
+    squeeze: float = 2.0               # 接触位置からさらに閉じる量 (押し込み)。全閉まで締め続けない
     lost_drop: float = 2.0             # 持ち上げ後、接触時よりこれ以上閉じていたら「落とした/潰れた」
     close_rate: float = 25.0           # 閉じる速さ [値/s]
-    z_min: float = round(config.FLOOR_Z + 0.015, 4)  # 手先の下限 [m, 土台基準]。既定は床の 1.5cm 上
+    z_min: float = round(config.FLOOR_Z + 0.003, 4)  # 手先 (ピンセットの先) の下限 [m, 土台基準]。既定は床の 3mm 上
     x_range: tuple = (0.15, 0.34)      # move_tip で指定できる範囲 [m]
     y_range: tuple = (-0.15, 0.15)
     z_max: float = 0.30

@@ -137,6 +137,19 @@ def camera_to_base(xyz, calib: dict | None = None) -> list[float]:
     return [round(float(v), 4) for v in np.array(calib["R"]) @ np.asarray(xyz, float) + np.array(calib["t"])]
 
 
+def floor_point_camera(u: float, v: float, intr: dict, calib: dict, height_m: float | None = None) -> list[float] | None:
+    """画素 (u, v) の視線が、床から height_m の高さの面と交わる点 (カメラ座標)。大豆のように小さく、
+    自分の深度が信用できない物の位置に使う。位置合わせ前や視線が床に向かないときは None。"""
+    height_m = config.TARGET["height_m"] / 2 if height_m is None else height_m
+    R, t = np.array(calib["R"]), np.array(calib["t"])
+    ray = np.array([(u - intr["ppx"]) / intr["fx"], (v - intr["ppy"]) / intr["fy"], 1.0])
+    denom = float(R[2] @ ray)
+    if abs(denom) < 1e-6:
+        return None
+    s = (config.FLOOR_Z + height_m - t[2]) / denom
+    return None if s <= 0 else [float(c) for c in s * ray]
+
+
 FLOOR_Z = config.FLOOR_Z           # 土台座標の床の高さ [m] (config.json に定規で測った値を書く)
 ON_FLOOR_Z_MAX = round(FLOOR_Z + 0.06, 4)  # これより低ければ床の上の物 (背面の箱の中はもっと高い)
 ON_FLOOR_X_MIN = 0.10              # 土台より前方

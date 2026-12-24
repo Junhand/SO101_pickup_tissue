@@ -27,6 +27,7 @@ from tissue_pickup.robot import connection
 from tissue_pickup.robot import kinematics as kin
 from tissue_pickup.vision import camera
 from tissue_pickup.vision import detect, handeye, pointing
+from tissue_pickup.vision import wrist as wrist_camera
 
 SAMPLES_PATH = config.DATA / "handeye_samples.json"
 # (x, y, z, pitch, roll): 位置と手先の向きをばらけさせる。z は挟んだ物が床に当たらない高さ
@@ -70,8 +71,8 @@ class Judge:
         return answer
 
     def cameras(self, ir: np.ndarray | None = None) -> list:
-        obs = self.robot.get_observation()
-        images = [("WRIST", obs["wrist"])] if "wrist" in obs else []
+        wrist = wrist_camera.image(self.robot)
+        images = [("WRIST", wrist)] if wrist is not None else []
         ir = camera.fetch_frame()["ir"] if ir is None else ir
         return images + [("FIXED", cv2.cvtColor(ir, cv2.COLOR_GRAY2BGR))]
 

@@ -1,9 +1,9 @@
 """
-pointing.py — Claude にティッシュ上の 1 点を答えさせ、深度から 3D 位置を求める (SAM3.1 の補助)。
+pointing.py — Claude に大豆上の 1 点を答えさせ、深度から 3D 位置を求める (SAM3.1 の補助)。
 
-    1. 固定カメラ (D435) の赤外線画像を Claude に見せ、ティッシュ上の点 (画素) を受け取る
+    1. 固定カメラ (D435) の赤外線画像を Claude に見せ、大豆上の点 (画素) を受け取る
     2. その点を含む「周りの床より高い画素のまとまり」をコードが取り出す
-    3. まとまりの中心を 3D 座標にする。大きさがティッシュの範囲外なら採用しない
+    3. まとまりの中心を 3D 座標にする。大きさが大豆の範囲外なら採用しない
 """
 
 from __future__ import annotations
@@ -16,31 +16,31 @@ from tissue_pickup.llm import client as llm_client
 from tissue_pickup.vision import camera
 from tissue_pickup.vision import handeye
 
-MIN_HEIGHT_M = 0.010     # 周りの床よりこれ以上高い画素を「物」とする (深度の揺れより大きく)
+MIN_HEIGHT_M = 0.004     # 周りの床よりこれ以上高い画素を「物」とする (深度の揺れより大きく)
 MAX_HEIGHT_M = 0.12
 FLOOR_WINDOW_PX = 60     # 床の高さを調べる範囲 (点の周り ± この画素)
-SNAP_PX = 6              # 点が物から外れていても、この距離以内の物は拾う
+SNAP_PX = 4              # 点が物から外れていても、この距離以内の物は拾う
 UPSCALE = 2              # LLM には切り出しを拡大して見せる
 
-SYSTEM = """You look at one grayscale infrared image from a fixed camera that sees the floor in front of a small robot.
-Find the crumpled white tissue lying on the floor and give ONE pixel on it, near its middle. Ignore the robot, cables,
-furniture, rug edges and patterns. If you cannot see a tissue or are not sure, say so; never guess.
+SYSTEM = """You look at one enlarged colour image from a camera on the front of a small robot that sees the floor in front of it.
+Find ONE soybean (a small pale-yellow bean, about 8 mm) lying on the floor and give ONE pixel on it, near its middle. Ignore the
+robot, tweezers, cables, furniture, floor patterns and specks. If you cannot see a soybean or are not sure, say so; never guess.
 Reply with ONLY the JSON object requested, "reason" in short Japanese."""
 
 
 class NotVisible(camera.LocalizeError):
-    """Claude が「爪に挟んだティッシュが見えない」と答えた。"""
+    """Claude が「爪に挟んだ大豆が見えない」と答えた。"""
 
 
 def ask_point(ir: np.ndarray, instruction: str = "", model: str = "", roi: tuple = camera.ROI) -> tuple[int, int] | None:
-    """Claude にティッシュ上の点を聞く。戻り値は元画像の画素 (u, v)。無ければ None。"""
+    """Claude に大豆上の点を聞く。戻り値は元画像の画素 (u, v)。無ければ None。"""
     x1, y1, x2, y2 = roi
     crop = cv2.resize(ir[y1:y2, x1:x2], None, fx=UPSCALE, fy=UPSCALE, interpolation=cv2.INTER_CUBIC)
     h, w = crop.shape[:2]
     text = (f"Operator instruction: {instruction or '(none)'}\n"
             f"The image is {w}x{h} pixels; u is from the left edge, v from the top edge. "
             'JSON: {"found": bool, "u": integer, "v": integer, "reason": str}')
-    answer = llm_client.ask_json(SYSTEM, text, [("FLOOR", cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR))], model)
+    answer = llm_client.ask_json(SYSTEM, text, [("FLOOR", crop if crop.ndim == 3 else cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR))], model)
     print(f"  LLM: {answer}")
     if answer.get("found") is not True:
         return None
@@ -61,7 +61,7 @@ HELD_DEPTH_BAND_M = 0.04   # 枠の中で、奥行きの中央値からこれ以
 
 
 def ask_held_box(ir: np.ndarray, crop_box: tuple, model: str = "") -> tuple[int, int, int, int] | None:
-    """爪に挟んだティッシュを囲む枠を Claude に聞く。戻り値は元画像の画素 (x1, y1, x2, y2)。無ければ None。"""
+    """爪に挟んだ大豆を囲む枠を Claude に聞く。戻り値は元画像の画素 (x1, y1, x2, y2)。無ければ None。"""
     cx1, cy1, cx2, cy2 = crop_box
     scale = handeye.HELD_UPSCALE
     crop = cv2.resize(ir[cy1:cy2, cx1:cx2], None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
@@ -82,7 +82,7 @@ def ask_held_box(ir: np.ndarray, crop_box: tuple, model: str = "") -> tuple[int,
 
 
 def detect_held(frames: list[dict], baseline: np.ndarray, roi: tuple = handeye.HELD_ROI, model: str = ""):
-    """位置合わせ用: Claude の枠と深度から、爪に挟んだティッシュの 3D 位置を求める。
+    """位置合わせ用: Claude の枠と深度から、爪に挟んだ大豆の 3D 位置を求める。
     戻り値は handeye.detect_held と同じ (結果, 重ね合わせ画像)。見つからなければ LocalizeError (vis 付き)。"""
     ir, intr = frames[-1]["ir"], frames[-1]
     depths = np.stack([f["depth"] for f in frames])
@@ -90,7 +90,7 @@ def detect_held(frames: list[dict], baseline: np.ndarray, roi: tuple = handeye.H
     try:
         box = ask_held_box(ir, crop_box, model)
         if box is None:
-            raise NotVisible("Claude は爪に挟んだティッシュが見えないと答えました")
+            raise NotVisible("Claude は爪に挟んだ大豆が見えないと答えました")
         cv2.rectangle(vis, box[:2], box[2:], (0, 0, 255), 1)
         region = np.zeros(ir.shape, bool)
         region[box[1]:box[3], box[0]:box[2]] = True
@@ -143,23 +143,35 @@ def locate(frames: list[dict], point: tuple[int, int], calib: dict) -> dict:
     """点から 3D 位置を求める。戻り値は camera の検出結果と同じ形 (xyz はカメラ座標)。"""
     intr = frames[-1]
     depths = np.stack([f["depth"] for f in frames])
-    region = region_at(handeye.median_depth(frames), intr, point, calib)
-    result = camera.point_from_region(depths, region, intr)
+    try:
+        region = region_at(handeye.median_depth(frames), intr, point, calib)
+        result = camera.point_from_region(depths, region, intr, min_pixels=min(camera.MIN_VALID_PIXELS, int(region.sum() // 2)))
+    except camera.LocalizeError:
+        # 大豆は小さく、周りの床との高さの差が深度で出ないことが多い。点の視線と床の交点を位置にする
+        xyz = handeye.floor_point_camera(point[0], point[1], intr, calib)
+        if xyz is None:
+            raise
+        r = camera.SIZE_RANGE_M[1] / 2 * intr["fx"] / xyz[2]   # 床の交点は大きさを測れないので、最大寸法の半分の枠にする
+        box = [int(point[0] - r), int(point[1] - r), int(point[0] + r), int(point[1] + r)]
+        region = np.zeros(depths.shape[1:], bool)
+        region[max(box[1], 0):box[3], max(box[0], 0):box[2]] = True
+        return {"xyz": [round(float(c), 4) for c in xyz], "pixel": [float(point[0]), float(point[1])], "bbox": box,
+                "size_m": None, "point": list(point), "region": region, "xyz_source": "floor_ray"}
     vs, us = np.nonzero(region)
     box = [int(us.min()), int(vs.min()), int(us.max()) + 1, int(vs.max()) + 1]
     size = max(box[2] - box[0], box[3] - box[1]) * result["xyz"][2] / intr["fx"]
     if not camera.SIZE_RANGE_M[0] <= size <= camera.SIZE_RANGE_M[1]:
-        raise camera.LocalizeError(f"点の所の物の実寸 {size * 100:.0f}cm はティッシュではありません")
-    return {**result, "bbox": box, "size_m": round(float(size), 3), "point": list(point), "region": region}
+        raise camera.LocalizeError(f"点の所の物の実寸 {size * 100:.0f}cm は大豆ではありません")
+    return {**result, "bbox": box, "size_m": round(float(size), 4), "point": list(point), "region": region}
 
 
-def localize(instruction: str = "", model: str = "", addr: str = camera.DEFAULT_ADDR) -> tuple[dict, np.ndarray] | None:
-    """いまの画像から Claude の点指定で床の上のティッシュを測る。戻り値 (結果, 枠を描いた画像)。
+def localize(instruction: str = "", model: str = "", addr: str | None = None) -> tuple[dict, np.ndarray] | None:
+    """いまの画像から Claude の点指定で床の上の大豆を測る。戻り値 (結果, 枠を描いた画像)。
     Claude が見えないと答えた/床の上でなければ None。測れなければ LocalizeError、カメラのずれは CalibrationError。"""
     calib = handeye.load()
     frames = camera.fetch_frames(camera.N_DEPTH_FRAMES, addr)
     handeye.check_camera(frames[-1]["ir"], frames[-1]["serial"], calib)
-    point = ask_point(frames[-1]["ir"], instruction, model)
+    point = ask_point(frames[-1].get("color", frames[-1]["ir"]), instruction, model)
     if point is None:
         return None
     result = locate(frames, point, calib)
@@ -167,7 +179,8 @@ def localize(instruction: str = "", model: str = "", addr: str = camera.DEFAULT_
     base = handeye.camera_to_base(result["xyz"], calib)
     if not handeye.on_floor(base):
         return None
-    vis = cv2.cvtColor(frames[-1]["ir"], cv2.COLOR_GRAY2BGR)
+    shown = frames[-1].get("color", frames[-1]["ir"])
+    vis = shown.copy() if shown.ndim == 3 else cv2.cvtColor(shown, cv2.COLOR_GRAY2BGR)
     cv2.rectangle(vis, tuple(result["bbox"][:2]), tuple(result["bbox"][2:]), (0, 255, 0), 2)
     cv2.circle(vis, (int(result["pixel"][0]), int(result["pixel"][1])), 4, (0, 0, 255), -1)
     cv2.imwrite(str(config.output_dir() / "localize.png"), vis)

@@ -1,10 +1,10 @@
-# LeKiwi (SO-101) ティッシュ片付けロボット
+# LeKiwi (SO-101) 大豆つかみロボット (ピンセット)
 
-床にティッシュを置くと、ロボットアームが自分で見つけて掴み、背中の箱に入れます。
+床に大豆を置くと、アーム先端のピンセットで自分で見つけて掴み、背中の箱に入れます。
 **学習データもモデルの学習も不要**です。画像の判断は Claude、座標の計算と安全の検査は Python のコードが行います。
 
 <p align="center">
-  <a href="media/pickup_tissue.mp4"><img src="media/pickup_tissue.gif" width="360" alt="LeKiwi が床のティッシュを掴んで背中の箱に入れる様子 (3 倍速)"></a>
+  <a href="media/pickup_tissue.mp4"><img src="media/pickup_tissue.gif" width="360" alt="LeKiwi が床の大豆を掴んで背中の箱に入れる様子 (3 倍速)"></a>
 </p>
 <p align="center">実機の動作 (3 倍速)。画像をクリックすると等速の動画を開けます。</p>
 
@@ -31,20 +31,20 @@ python scripts/pick.py --allow-motion --auto --watch --count 10 --fast --speed 1
 
 ## できること
 
-- 床に置いた**丸めたティッシュ 1 個**を見つけて掴み、背中の箱に落とす
+- 床に置いた**大豆 1 粒 (複数粒あれば 1 粒ずつ)**を見つけて掴み、背中の箱に落とす
 - 置かれるのを待って、**置くたびに自動で**繰り返す
 - 掴み損ねたら、画像を見て位置・高さ・手首の向きを**修正して、その場で掴み直す** (1 個につき 3 回まで)
 - 下ろす前に位置を直して 1 回で掴めたら記録し、次から**ずれを補正する**
 
-できないこと: 台車の移動、平たく広がったティッシュ、作業範囲 (腕の前方 約 12〜34cm、左右 約 ±19cm) の外にある物。
+できないこと: 台車の移動、作業範囲 (腕の前方 約 12〜34cm、左右 約 ±19cm) の外にある物。
 
 ## 仕組み
 
 ```mermaid
 flowchart TD
-    A([ティッシュを置く]) --> B["① 固定カメラ D435 で測る<br/>SAM3.1 が検出し、深度から 3D 位置を計算"]
-    B --> C{"② Claude: これは<br/>ティッシュか?"}
-    C -- 違う / 見つからない --> P["Claude がティッシュ上の 1 点を指し、<br/>深度から測り直す"] --> C
+    A([大豆を置く]) --> B["① 固定カメラ D435 で測る<br/>SAM3.1 が検出し、深度から 3D 位置を計算"]
+    B --> C{"② Claude: これは<br/>大豆か?"}
+    C -- 違う / 見つからない --> P["Claude が大豆上の 1 点を指し、<br/>深度から測り直す"] --> C
     C -- はい --> D["③ 掴んだ実績で位置を補正し、<br/>真上 (床から 10cm) へ移動"]
     D --> E{"④ Claude: このまま<br/>下ろしてよいか?"}
     E -- ずれている --> F["画像を見ながら前後左右に動かして直す"] --> E
@@ -64,7 +64,7 @@ flowchart TD
 | 役割 | 担当 |
 | --- | --- |
 | 画像を見て判断する (対象、下ろしてよいか、掴めたか、直し方) | **Claude** (`claude -p`。定額プランの利用枠) |
-| ティッシュの検出 | 掴むときは **SAM3.1** (Mac の中で実行。見つからなければ Claude)、位置合わせは **Claude** (見えない場合は SAM3.1) |
+| 大豆の検出 | 掴むときは **SAM3.1** (Mac の中で実行。見つからなければ Claude)、位置合わせは **Claude** (見えない場合は SAM3.1) |
 | 3D 座標、逆運動学、経路と床の検査、速度、停止 | **Python のコード** |
 | モーターの制御 | **Raspberry Pi** の LeRobot (`lekiwi_host`) |
 
@@ -75,37 +75,45 @@ flowchart TD
 | 場面 | Claude が見る画像 | 直すもの |
 | --- | --- | --- |
 | **下ろす前** (④) | 手首と固定カメラの現在の画像。前と左へ少し動かした手本、直前の画像 | 前後左右の位置。動かすたびに画像を見直す |
-| **掴み損ねた後** (⑥) | 閉じる直前と、持ち上げた後の画像。これまでの失敗の記録 | 掴み直すときの前後左右 (合計 5cm まで)・高さ (−1〜+1.5cm)・手首の向き (±30 度) |
+| **掴み損ねた後** (⑥) | 閉じる直前と、持ち上げた後の画像。これまでの失敗の記録 | 掴み直すときの前後左右 (合計 2cm まで)・高さ (−4〜+10mm)・手首の向き (±30 度) |
 
 掴み損ねた後は、**測定し直さず、腕を畳まずに**、次の順で掴み直します。
 
 1. 真上で、Claude が失敗の画像を見て位置の直し方を決め、爪を開いて移動する
-2. 掴み損ねでティッシュが動いた可能性があるので、「下ろす前」の確認と調整をもう一度行う
+2. 掴み損ねで大豆が動いた可能性があるので、「下ろす前」の確認と調整をもう一度行う
 3. 下ろして掴む (掴む回数は 1 個につき合計 3 回まで)
 
 位置が合わせられない (見えない、大きく動いた) 場合と、箱に落とした後に床に残っていた場合だけ、測定からやり直します。
 下ろす前の調整だけで 1 回目に掴めて、床から消えたことを確認できた位置は記録し、次からの補正に使います。
-掴み損ねた後の位置は、ティッシュが動いた可能性があるので記録しません。
+掴み損ねた後の位置は、大豆が動いた可能性があるので記録しません。
 Claude が危険と判断した場合や、接触の疑いがある場合は、掴み直さずに止めます。
 
 LLM が決められる移動量や回数には、コード側で上限があります。LLM が「下ろしてよい」「掴めた」と明言しない限り、先に進みません。
 
 ```
-┌───────────── Mac (Apple Silicon) ─────────────┐        ┌──── Raspberry Pi ────┐
-│ camera_server.py ← USB ← RealSense D435 (三脚) │        │ lekiwi_host          │
-│ pick.py ── SAM3.1 / Claude / 逆運動学          │ ─Wi-Fi→ │  ├ 腕と台車のモーター │
-│ estop.py (緊急停止)                            │ ←─────  │  └ 車載カメラ 2 台    │
-└───────────────────────────────────────────────┘        └──────────────────────┘
+┌───────────── Mac (Apple Silicon) ─────────────┐        ┌────────── Raspberry Pi (LeKiwi) ──────────┐
+│ pick.py ── SAM3.1 / Claude / 逆運動学          │ ─Wi-Fi→ │ lekiwi_host        腕と台車のモーター      │
+│ safety.py  LiDAR の侵入監視 → 緊急停止         │ ←─────  │ sensor_server.py d435   前面 D435 (5600)   │
+│ estop.py (緊急停止)                            │         │ sensor_server.py gemini 手首 Gemini360(5601)│
+└───────────────────────────────────────────────┘         │ sensor_server.py lidar  上部 LiDAR (5602)  │
+                                                           └────────────────────────────────────────────┘
 ```
+
+| センサー | 取り付け | 使い方 |
+| --- | --- | --- |
+| RealSense D435 | ロボット前面 | 床の大豆の検出と 3D 位置 (カラー + 深度)。台車に固定なので、位置合わせはロボットを動かさない限り有効 |
+| Orbbec Gemini 360 | アーム (手首) | 掴む直前の位置合わせで Claude が見る画像 (カラー) |
+| YDLIDAR T-mini Plus | ロボット上部 | 腕の前方に人や物が入ったら緊急停止 (水平 1 面だけを見るので、床の大豆は見えない) |
 
 ## 必要なもの
 
 | 種類 | 内容 |
 | --- | --- |
-| ロボット | [LeKiwi](https://huggingface.co/docs/lerobot/lekiwi) (SO-101 アーム + 台車、Raspberry Pi 5、車載カメラ 2 台) |
+| ロボット | [LeKiwi](https://huggingface.co/docs/lerobot/lekiwi) (SO-101 アーム + 台車、Raspberry Pi 5)。アームの先端に**ピンセット**を取り付ける |
 | リーダーアーム | SO-101 のリーダー (落とす動作の録画に使う) |
-| カメラ | Intel RealSense D435 / D435i と三脚 (USB 3 接続を推奨) |
+| センサー | Intel RealSense D435 (前面)、Orbbec Gemini 360 (アーム)、YDLIDAR T-mini Plus (上部)。すべて Pi に USB 接続 (D435 は USB 3 を推奨) |
 | 箱 | ロボットの背中に固定する小さな箱 |
+| 対象 | 大豆 (約 8mm)。床の色と違う、はっきり見える床が望ましい |
 | PC | **Apple Silicon の Mac** (SAM3.1 を MLX で動かすため) |
 | 契約 | Claude の定額プラン (Pro など。Claude Code が使えるもの) |
 | ネットワーク | Mac と Pi が同じ LAN にあること |
@@ -198,35 +206,52 @@ lerobot-setup-motors --robot.type=lekiwi --robot.port=/dev/ttyACM0
 # 5. 腕を校正する (画面の指示に従う)
 lerobot-calibrate --robot.type=lekiwi --robot.id=my_follower_kiwi --robot.port=/dev/ttyACM0
 
-# 6. 車載カメラの番号と、Pi の IP アドレスを調べる
-lerobot-find-cameras opencv
+# 6. Pi の IP アドレスを調べる (Mac の config.json に書く)
 hostname -I
 ```
 
-**ホストを起動します** (以後、使うたびに実行して、起動したままにします)。
-`index_or_path` は `6.` で調べた番号に置き換えてください。`front` が前方、`wrist` が手首のカメラです。
-映像が上下逆なら `rotation` を `0` にします。
+**このリポジトリを Pi にも取得します** (Pi 側のコードは `pi/` にあります。Mac で更新したら Pi で `git pull` するだけで同期できます)。
 
 ```bash
+cd ~ && git clone https://github.com/Junhand/SO101_pickup_tissue.git
+cd SO101_pickup_tissue
 conda activate lerobot
-python -m lerobot.robots.lekiwi.lekiwi_host \
-    --robot.id=my_follower_kiwi --robot.port=/dev/ttyACM0 \
-    --robot.cameras='{"front": {"type": "opencv", "index_or_path": 0, "fps": 30, "width": 640, "height": 480, "rotation": 180}, "wrist": {"type": "opencv", "index_or_path": 2, "fps": 30, "width": 640, "height": 480, "rotation": 180}}' \
-    --host.connection_time_s=86400
+./pi/setup_pi.sh            # pyzmq・RealSense・Orbbec・YDLIDAR SDK を導入。入らないものは表示される手順で入れる
 ```
 
-### 手順 4. カメラ (D435) の設置と配信
+> `pi/setup_pi.sh` の後は、一度ログインし直してください (シリアルポートと USB カメラの権限)。
+> Gemini 360 は `pyorbbecsdk` の **v2 系**が必要です。LiDAR は `/dev/ttyUSB0` などに現れます (`ls /dev/ttyUSB*`)。
 
-上の動画のように、**腕と、ティッシュを置く床の両方が見える位置**に三脚を置き、Mac に接続します。
-設置後は、三脚と台車を動かさないでください。
-
-Mac の**別のターミナル**で実行し、起動したままにします。macOS では RealSense に `sudo` が必要です。
+**ホストを起動します** (以後、使うたびに実行して、起動したままにします。ターミナル 1)。
+手首のカメラは Gemini 360 を下のセンサー配信で送るので、`lekiwi_host` にはカメラを渡しません。
 
 ```bash
-sudo "$(which python)" -I scripts/camera_server.py
+cd ~/SO101_pickup_tissue && conda activate lerobot
+PORT=/dev/ttyACM0 ./pi/run_host.sh
 ```
 
-`配信開始` と表示されれば成功です。この通信は Mac の中だけで使われます。
+### 手順 4. センサーの配信 (Pi)
+
+D435 (前面)・Gemini 360 (アーム)・LiDAR (上部) は、すべて Pi に USB で接続し、Pi から Mac へ配信します (ターミナル 2、Pi)。
+
+```bash
+cd ~/SO101_pickup_tissue && conda activate lerobot
+LIDAR_PORT=/dev/ttyUSB0 ./pi/run_sensors.sh        # 全部。一部だけ: SENSORS="d435 lidar" ./pi/run_sensors.sh
+```
+
+`配信開始: d435 ...` のように表示されれば成功です。センサーが止まったときは自動で作り直します。
+配信は認証がなく、同じ LAN の誰でも画像を取得できます。信頼できる LAN だけで使い、必要なら `BIND=<Pi の IP>` で待ち受けを絞ってください。
+
+Mac で受信を確認します (腕は動きません)。`output/sensor_*.png` に画像が保存されます。
+
+```bash
+python scripts/check_sensors.py
+```
+
+- **D435 を前面に取り付けたら**、腕と、大豆を置く床の両方が見える向きにします。カメラは台車に固定されるので、**取り付け位置を変えたときだけ**手順 7 をやり直します。
+- LiDAR の向きを config.json の `lidar.yaw_deg` に設定します (LiDAR の 0 度がロボット正面から反時計回りに何度ずれているか)。
+  `check_sensors.py` が「監視範囲の侵入」を表示するので、ロボットの前に手や足を出して反応を確認してください。
+  車体や支柱が写る角度は `lidar.ignore_deg` に入れます。
 
 ### 手順 5. 自分の環境の値を設定する (`config.json`)
 
@@ -265,7 +290,7 @@ arm> close          # 表示される measured の値を arm.gripper_empty_close
 arm> open
 ```
 
-**5-4. 床の高さ**: 爪を少しずつ下げて、定規で測ります。**床に当たりそうになったら下げないでください。**
+**5-4. 床の高さ**: **ピンセットの先**を少しずつ下げて、定規で測ります。**床に当たりそうになったら下げないでください。**
 
 ```
 arm> move 0.25 0 0 83
@@ -279,6 +304,18 @@ arm> rel 0 0 -0.02      # 目で確認しながら。2〜3 回で床から数 cm
 arm> rest
 arm> quit
 ```
+
+**5-5. ピンセットと大豆の調整**:
+
+- 手先の位置は URDF の爪の付け根の座標で、ピンセットの長さは別に計算しません。ピンセットがほぼ真下を向く (pitch 85 度) ので、長さは 5-4 の `floor_z` (ピンセットの先で測った値) に含まれます。
+  ピンセットを付け替えたら 5-3 と 5-4 をやり直してください。
+- ピンセットは爪より細かく動くので、掴む判定は `arm.grasp_margin` (既定 1.5) と `arm.squeeze` (既定 2.0) を使います。
+  `arm> close` の値を見て、大豆を挟んだときと挟まないときの差が小さければ小さくします。強く挟んで大豆が飛ぶ場合は `squeeze` を下げます。
+- 高さは `config.json` の `target` の `hover_h_m` (真上)、`mid_h_m` (下ろす直前)、`grasp_h_m` (掴む) を床からの高さで調整します。
+  先端が床に当たる場合は `grasp_h_m` を上げ、浮いて掴めない場合は下げます。下限は `arm.z_min` (既定は床の 3mm 上) です。
+- 位置合わせ (手順 7) は、対象が大豆だと小さすぎるため、**小さく丸めたティッシュをピンセットで挟んで**実施します (画面の指示のとおり)。
+- 大豆が見つからないとき: `output/localize_ir.png` (D435 のカラー画像) を見て、`detect_roi` に入っているか、`target.size_m` の範囲に実寸が入るかを確認します。
+  深度が取れない小さな物は、位置合わせ後は「画素の視線と床の交点」で位置を出します (`xyz_source: floor_ray`)。
 
 ### 手順 6. 背中の箱へ落とす動作を録画する
 
@@ -337,7 +374,7 @@ python scripts/calibrate.py --auto --allow-motion
 
 あなたの操作は 1 回だけです。
 
-1. 画面の指示で、**小さく丸めたティッシュを爪の間に差し入れて Enter** を押す (指を挟まないように)
+1. 画面の指示で、**小さく丸めた大豆を爪の間に差し入れて Enter** を押す (指を挟まないように)
 2. 手を離して離れる
 
 あとは自動で進み、数分かかります。**合格** (誤差 15mm 以下) すると `data/handeye.json` に保存されます。
@@ -345,19 +382,19 @@ python scripts/calibrate.py --auto --allow-motion
 | 順 | 内容 | 担当 |
 | --- | --- | --- |
 | 1 | 周りが安全かを確認して、腕を前に出して爪を開く | Claude が確認、コードが動かす |
-| 2 | ティッシュが挟まり、手が離れたかを確認する | Claude |
+| 2 | 大豆が挟まり、手が離れたかを確認する | Claude |
 | 3 | 腕を最大 18 の姿勢に動かす | コード |
-| 4 | 各姿勢で、爪のティッシュを画像から見つける | **Claude** (枠を指定し、コードが深度から 3D 位置を計算)。見えないと答えた姿勢だけ SAM3.1 で検出し直す |
+| 4 | 各姿勢で、爪の大豆を画像から見つける | **Claude** (枠を指定し、コードが深度から 3D 位置を計算)。見えないと答えた姿勢だけ SAM3.1 で検出し直す |
 | 5 | 見つけた位置が正しいか、落としていないか、人が近くないかを確認する | Claude |
-| 6 | 変換を計算して合否を判定し、爪を開いて腕を畳む (ティッシュは床に落ちます) | コード |
+| 6 | 変換を計算して合否を判定し、爪を開いて腕を畳む (大豆は床に落ちます) | コード |
 
 - Claude の呼び出しは約 40 回です (定額プランの利用枠を使います)。
 - Claude が判断できない、または呼び出せない場合は中止します。
-- 失敗した場合は `output/handeye_*.png` を確認してください。緑の枠がティッシュに合っている必要があります。
+- 失敗した場合は `output/handeye_*.png` を確認してください。緑の枠が大豆に合っている必要があります。
 - 不合格が続く場合は、検出だけ SAM3.1 にします: `python scripts/calibrate.py --auto --allow-motion --detector sam`
 - 腕が写る範囲が違う場合は、`config.json` の `calibration_roi` (画像上の x1, y1, x2, y2) を調整します。
 - Claude を使わず自分の目で確認する場合は、`python scripts/calibrate.py` を実行します。
-- **三脚か台車を動かしたら、この手順と手順 8 をやり直してください。**
+- **D435 の取り付けを動かしたら、この手順と手順 8 をやり直してください。** (D435 は台車に固定なので、台車を動かしただけなら不要)
 
 ### 手順 8. 掴み位置を覚えさせる (Claude が実施。3 か所以上)
 
@@ -369,20 +406,20 @@ python scripts/pick.py --allow-motion --learn 3
 ```
 
 1. 開始の確認に `y`
-2. 音声の案内に従って、ティッシュを床に置いて離れる
+2. 音声の案内に従って、大豆を床に置いて離れる
 3. Claude が真上で画像を見て位置を直し、下ろして掴み、箱に入れる (自動。数分)
 4. 次は、**覚えた場所から 5cm 以上離して**置く (中央・左・右など、ばらけさせる)
 
 3 か所覚えると終了します。
 
 - 記録されるのは、**1 回目で掴めて、床から消えたと確認できた場合**だけです。掴み直して成功した場合は、
-  ティッシュが動いた可能性があるので記録しません。別の場所に置いてください。
+  大豆が動いた可能性があるので記録しません。別の場所に置いてください。
 - この間は、画像を見て直せる量を合計 7cm までに広げています (ふだんは 5cm)。
 - 3 回続けて失敗すると終了します。うまくいかない場合は、手動で覚えさせることもできます:
   `python scripts/manual.py --allow-motion` の `pick` (真上で `w` 前 / `s` 後 / `a` 左 / `d` 右に動かして Enter)。
 - 記録の一覧は `manual.py` の `points`、最後の記録の削除は `unteach` です。
 
-ティッシュが検出されない場合は、`output/localize_ir.png` を見て、置いた場所が `config.json` の
+大豆が検出されない場合は、`output/localize_ir.png` を見て、置いた場所が `config.json` の
 `detect_roi` (画像上の x1, y1, x2, y2) の中に入るように調整してください。
 
 最後に確認します。
@@ -397,8 +434,8 @@ python scripts/check_setup.py
 
 | ターミナル | 場所 | コマンド |
 | --- | --- | --- |
-| 1 | Pi | 手順 3 の `lekiwi_host` |
-| 2 | Mac | `sudo "$(which python)" -I scripts/camera_server.py` |
+| 1 | Pi | `PORT=/dev/ttyACM0 ./pi/run_host.sh` |
+| 2 | Pi | `./pi/run_sensors.sh` |
 | 3 | Mac | `python scripts/estop.py` |
 | 4 | Mac | 下のコマンド |
 
@@ -415,9 +452,9 @@ python scripts/pick.py --allow-motion --auto --watch --count 10 --fast --speed 1
 ```
 
 1. 開始の確認に `y`
-2. 「ティッシュを床に置いてください」と聞こえたら、置いて離れる
+2. 「大豆を床に置いてください」と聞こえたら、置いて離れる
 3. 5 秒前の予告の後、腕が動いて箱に入れる
-4. 次のティッシュを置く
+4. 次の大豆を置く
 
 10 個掴む、2 回続けて失敗する、10 分間置かれない、のいずれかで終了します。
 置かれるのを待つ間は、SAM3.1 が見つけられない場合に、床の様子が変わったときだけ (10 秒以上あけて) Claude に位置を聞きます。
@@ -447,10 +484,13 @@ Claude の呼び出しは、`--fast` で一度で掴める場合に 3 回です�
 | 症状 | 確認すること |
 | --- | --- |
 | `RealSense サーバーから応答がありません` | ターミナル 2 が起動しているか |
-| カメラの配信が何度も再起動する | D435 を抜き差しする。他のアプリがカメラを使っていないか。USB 3 のケーブルか |
+| `…の配信から応答がありません` | Pi で `./pi/run_sensors.sh` が起動中か。Pi の IP、ファイアウォール、`sensors.host` |
+| センサーの配信が何度も再起動する | センサーを抜き差しする。USB 3 のケーブルか。Pi の電源が足りているか (D435 と Gemini は電力を使う) |
+| `LiDAR: 作業範囲に物があります` で止まる | 前方 `stop_radius_m` 以内に物がないか。車体が写る角度を `ignore_deg` に。確認後 `python scripts/estop.py --off` |
+| `データが古い/時刻がずれています` | Mac と Pi の時計を合わせる (`timedatectl` で NTP を有効に) |
 | `関節値が取得できません` / Pi に接続できない | `lekiwi_host` が起動中か、`remote_ip` が正しいか、`ping` が通るか |
-| `ティッシュを特定できません` | `output/localize_ir.png` を見て、`detect_roi` の中に置かれているか |
-| `カメラ(三脚)が動いた可能性があります` | 手順 7 と 8 をやり直す |
+| `大豆を特定できません` | `output/localize_ir.png` を見て、`detect_roi` の中に置かれているか |
+| `カメラ(三脚)が動いた可能性があります` | D435 の取り付けがずれていないか確認し、手順 7 と 8 をやり直す |
 | `範囲 … の外です` / 届かない | ロボットの前方、近すぎない場所に置く |
 | `追従ずれが大きいので中止しました` | 何かに当たっていないか。`--speed` を下げる |
 | 毎回同じ方向にずれて掴めない | 手順 8 の記録を増やす (`--learn`)。間違った記録は `manual.py` の `unteach` で削除 |
@@ -461,9 +501,14 @@ Claude の呼び出しは、`--fast` で一度で掴める場合に 3 回です�
 
 ```
 SO101_pickup_tissue/
+├── pi/                      Raspberry Pi で動かすもの (git clone して使う)
+│   ├── sensor_server.py     D435 / Gemini 360 / LiDAR の配信
+│   ├── run_sensors.sh       センサー配信を全部起動
+│   ├── run_host.sh          lekiwi_host の起動
+│   └── setup_pi.sh          Pi の準備
 ├── scripts/                 実行するコマンド
-│   ├── pick.py              ティッシュを掴んで箱に入れる
-│   ├── camera_server.py     D435 の画像を配信する (sudo)
+│   ├── pick.py              大豆を掴んで箱に入れる
+│   ├── check_sensors.py     Pi のセンサー (D435 / Gemini 360 / LiDAR) の受信確認
 │   ├── estop.py             緊急停止
 │   ├── manual.py            腕の手動操作 (初期設定と確認)
 │   ├── record_drop.py       落とす動作の録画
@@ -472,7 +517,8 @@ SO101_pickup_tissue/
 ├── tissue_pickup/           プログラム本体
 │   ├── picking/runner.py    掴む手順の全体 (まずここを読む)
 │   ├── picking/correction.py  掴めた実績からの位置の補正
-│   ├── vision/              カメラ受信、SAM3.1、Claude の点指定、位置合わせ
+│   ├── vision/              カメラ受信、SAM3.1、Claude の点指定、位置合わせ、手首カメラ
+│   ├── sensors.py / safety.py  Pi からの受信 / LiDAR の侵入監視
 │   ├── robot/               接続、運動学、安全な移動
 │   ├── llm/client.py        Claude の呼び出し
 │   ├── calibration.py       位置合わせの手順
@@ -494,7 +540,7 @@ SO101_pickup_tissue/
 | --- | --- |
 | [huggingface/lerobot](https://github.com/huggingface/lerobot) (Apache-2.0) | ロボットとの通信と制御。`setup.sh` が取得 |
 | [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) (Apache-2.0) | アームの URDF ([出典](assets/NOTICE.md)) |
-| [SAM3.1 (MLX 版)](https://huggingface.co/mlx-community/sam3.1-bf16) | ティッシュの検出。初回に自動で取得。利用条件は配布ページを参照 |
+| [SAM3.1 (MLX 版)](https://huggingface.co/mlx-community/sam3.1-bf16) | 大豆の検出。初回に自動で取得。利用条件は配布ページを参照 |
 | [NVIDIA GEAR ASPIRE](https://research.nvidia.com/labs/gear/aspire/)、[FaBoAI/Tazuna](https://github.com/FaBoAI/Tazuna)、[google-deepmind/robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) | 設計の参考 (腕を開閉する中間姿勢は antigravity プラグインに由来)。実行には不要 |
 
 ライセンス: [Apache-2.0](LICENSE)

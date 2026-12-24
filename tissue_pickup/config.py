@@ -43,6 +43,18 @@ def claude_model(override: str = "") -> str:
     return override or str(load().get("model") or "").strip()
 
 
+def sensor_host(override: str | None = None) -> str:
+    """D435 / Gemini 360 / LiDAR を配信している Pi のアドレス。sensors.host が空なら remote_ip と同じ。"""
+    return str(load().get("sensors", {}).get("host") or "") or remote_ip(override)
+
+
+def sensor_addr(name: str) -> str:
+    """Pi の pi/sensor_server.py への接続先。name: "d435" | "gemini" | "lidar"。"""
+    ports = {"d435": 5600, "gemini": 5601, "lidar": 5602}
+    port = int(load().get("sensors", {}).get(f"{name}_port", ports[name]))
+    return f"tcp://{sensor_host()}:{port}"
+
+
 def output_dir() -> Path:
     OUTPUT.mkdir(exist_ok=True)
     return OUTPUT
@@ -52,3 +64,7 @@ _config = load()
 FLOOR_Z = float(_config.get("floor_z", -0.10))                       # 腕の土台から見た床の高さ [m]
 DETECT_ROI = tuple(_config.get("detect_roi", (120, 180, 520, 440)))  # カメラ画像でティッシュを置く範囲
 CALIBRATION_ROI = tuple(_config.get("calibration_roi", (150, 130, 540, 440)))  # 位置合わせで腕が動く範囲
+
+# 掴む対象 (大豆) と、ピンセットで掴むときの寸法。config.json の "target" で上書きできる
+TARGET = {"name": "soybean", "prompts": ["soybean", "small bean"], "size_m": [0.004, 0.016],
+          "height_m": 0.008, **_config.get("target", {})}

@@ -1,0 +1,238 @@
+#!/usr/bin/env python
+"""
+sensor_server.py — Raspberry Pi で動かし、センサーの最新データを LAN 経由で Mac に配信する。
+
+    python pi/sensor_server.py d435      # ロボット前面の RealSense D435 (深度 + 赤外線 + カラー)  既定ポート 5600
+    python pi/sensor_server.py gemini    # アームの Orbbec Gemini 360 (カラー + 深度)              既定ポート 5601
+    python pi/sensor_server.py lidar     # 上部の YDLIDAR T-mini Plus (1 回転ぶんの距離)           既定ポート 5602
+
+通常は pi/run_sensors.sh が 3 つとも起動する。受け付ける要求は「最新データを返す」のみ (REQ/REP)。
+取得に失敗したりデータが止まったりしたら、親プロセスが子プロセスを作り直す (Mac の camera_server.py と同じ作り)。
+
+応答 (multipart): [JSON ヘッダ, 配列 1, 配列 2, ...]。ヘッダの "streams" が各配列の名前・型・形を示す。
+LiDAR の角度は 度、0 = LiDAR の正面、反時計回りが正。距離は m。
+"""
+
+import argparse
+import json
+import signal
+import subprocess
+import sys
+import time
+
+PORTS = {"d435": 5600, "gemini": 5601, "lidar": 5602}
+STALL_S = 5.0  # この時間データが来なければ作り直す
+
+
+def pack(header: dict, arrays: dict) -> list[bytes]:
+    streams = [{"name": k, "dtype": str(v.dtype), "shape": list(v.shape)} for k, v in arrays.items()]
+    return [json.dumps({**header, "streams": streams}).encode(), *[v.tobytes() for v in arrays.values()]]
+
+
+# ---------------------------------------------------------------- D435
+def open_d435(width=640, height=480, fps=15):
+    import pyrealsense2 as rs
+
+    cfg = rs.config()
+    cfg.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
+    cfg.enable_stream(rs.stream.infrared, 1, width, height, rs.format.y8, fps)
+    cfg.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
+    pipe = rs.pipeline()
+    profile = pipe.start(cfg)  # 失敗は例外 → プロセス終了 → 親が再起動
+    device = profile.get_device()
+    sensor = device.first_depth_sensor()
+    if sensor.supports(rs.option.emitter_enabled):
+        sensor.set_option(rs.option.emitter_enabled, 0.0)  # 投光なし (赤外線画像に点模様が出ない)
+    # 深度画像の座標に合わせてカラーを重ねる (3D 位置は深度の画素で計算するため)
+    align = rs.align(rs.stream.depth)
+    intr = profile.get_stream(rs.stream.depth).as_video_stream_profile().get_intrinsics()
+    header = {"ok": True, "width": intr.width, "height": intr.height, "fx": intr.fx, "fy": intr.fy,
+              "ppx": intr.ppx, "ppy": intr.ppy, "depth_scale": sensor.get_depth_scale(),
+              "serial": device.get_info(rs.camera_info.serial_number)}
+
+    def grab():
+        ok, frames = pipe.try_wait_for_frames(200)
+        if not ok:
+            return None
+        frames = align.process(frames)
+        d, ir, c = frames.get_depth_frame(), frames.get_infrared_frame(1), frames.get_color_frame()
+        if not (d and ir and c):
+            return None
+        import numpy as np
+
+        return {"ir": np.asanyarray(ir.get_data()).copy(), "depth": np.asanyarray(d.get_data()).copy(),
+                "color": np.asanyarray(c.get_data()).copy()}
+
+    return header, grab
+
+
+# ---------------------------------------------------------------- Gemini 360
+def open_gemini():
+    """Orbbec SDK (pyorbbecsdk v2) でカラーと深度を取る。Gemini 360 には v2 系が必要。"""
+    import cv2
+    import numpy as np
+    from pyorbbecsdk import Config, OBFormat, OBSensorType, Pipeline
+
+    pipe = Pipeline()
+    cfg = Config()
+    color_profile = pipe.get_stream_profile_list(OBSensorType.COLOR_SENSOR).get_default_video_stream_profile()
+    cfg.enable_stream(color_profile)
+    try:
+        depth_profile = pipe.get_stream_profile_list(OBSensorType.DEPTH_SENSOR).get_default_video_stream_profile()
+        cfg.enable_stream(depth_profile)
+    except Exception as e:  # 深度なしでもカラーは配信する
+        print(f"Gemini: 深度を有効にできません ({e})。カラーのみ配信します", flush=True)
+        depth_profile = None
+    pipe.start(cfg)
+    header = {"ok": True, "serial": "gemini360", "has_depth": depth_profile is not None}
+    if depth_profile is not None:
+        try:
+            intr = depth_profile.get_intrinsic()
+            header |= {"width": intr.width, "height": intr.height, "fx": intr.fx, "fy": intr.fy,
+                       "ppx": intr.cx, "ppy": intr.cy}
+        except Exception:
+            pass
+
+    def to_bgr(frame):
+        data = np.asanyarray(frame.get_data())
+        w, h, fmt = frame.get_width(), frame.get_height(), frame.get_format()
+        if fmt == OBFormat.MJPG:
+            return cv2.imdecode(data, cv2.IMREAD_COLOR)
+        if fmt == OBFormat.RGB:
+            return cv2.cvtColor(data.reshape(h, w, 3), cv2.COLOR_RGB2BGR)
+        if fmt == OBFormat.BGR:
+            return data.reshape(h, w, 3).copy()
+        if fmt == OBFormat.YUYV:
+            return cv2.cvtColor(data.reshape(h, w, 2), cv2.COLOR_YUV2BGR_YUY2)
+        raise RuntimeError(f"未対応のカラー形式です: {fmt}")
+
+    def grab():
+        frames = pipe.wait_for_frames(200)
+        if frames is None:
+            return None
+        c = frames.get_color_frame()
+        if c is None:
+            return None
+        out = {"color": to_bgr(c)}
+        d = frames.get_depth_frame() if depth_profile is not None else None
+        if d is not None:
+            arr = np.frombuffer(d.get_data(), np.uint16).reshape(d.get_height(), d.get_width())
+            out["depth"] = arr.copy()
+            header["depth_scale"] = float(d.get_depth_scale())  # 画素の値 × これ = m
+        return out
+
+    return header, grab
+
+
+# ---------------------------------------------------------------- LiDAR
+def open_lidar(port="/dev/ttyUSB0", baud=230400, lidar_type="triangle", freq=10.0, sample_rate=4):
+    """YDLIDAR T-mini Plus。公式の ydlidar Python SDK (YDLidar-SDK) が必要。"""
+    import numpy as np
+    import ydlidar
+
+    ydlidar.os_init()
+    laser = ydlidar.CYdLidar()
+    laser.setlidaropt(ydlidar.LidarPropSerialPort, port)
+    laser.setlidaropt(ydlidar.LidarPropSerialBaudrate, baud)
+    laser.setlidaropt(ydlidar.LidarPropLidarType, ydlidar.TYPE_TOF if lidar_type == "tof" else ydlidar.TYPE_TRIANGLE)
+    laser.setlidaropt(ydlidar.LidarPropDeviceType, ydlidar.YDLIDAR_TYPE_SERIAL)
+    laser.setlidaropt(ydlidar.LidarPropScanFrequency, float(freq))
+    laser.setlidaropt(ydlidar.LidarPropSampleRate, int(sample_rate))
+    laser.setlidaropt(ydlidar.LidarPropSingleChannel, False)
+    laser.setlidaropt(ydlidar.LidarPropIntenstiy, False)
+    laser.setlidaropt(ydlidar.LidarPropMaxAngle, 180.0)
+    laser.setlidaropt(ydlidar.LidarPropMinAngle, -180.0)
+    laser.setlidaropt(ydlidar.LidarPropMaxRange, 12.0)
+    laser.setlidaropt(ydlidar.LidarPropMinRange, 0.05)
+    if not (laser.initialize() and laser.turnOn()):
+        raise RuntimeError(f"LiDAR を開始できません: {laser.DescribeError()}")
+    scan = ydlidar.LaserScan()
+
+    def grab():
+        if not laser.doProcessSimple(scan) or len(scan.points) == 0:
+            return None
+        pts = np.array([(np.degrees(p.angle), p.range) for p in scan.points if p.range > 0], np.float32)
+        if len(pts) == 0:
+            return None
+        return {"angle_deg": pts[:, 0].copy(), "range_m": pts[:, 1].copy()}
+
+    return {"ok": True, "serial": "lidar"}, grab
+
+
+# ---------------------------------------------------------------- サーバー
+def worker(args) -> int:
+    import zmq
+
+    sock = zmq.Context.instance().socket(zmq.REP)
+    sock.setsockopt(zmq.LINGER, 0)
+    sock.bind(f"tcp://{args.bind}:{args.port}")
+    if args.sensor == "d435":
+        header, grab = open_d435()
+    elif args.sensor == "gemini":
+        header, grab = open_gemini()
+    else:
+        header, grab = open_lidar(args.lidar_port, args.lidar_baud, args.lidar_type)
+    print(f"配信開始: {args.sensor} tcp://{args.bind}:{args.port}", flush=True)
+
+    latest, seq, last_frame = None, 0, time.time()
+    while True:
+        data = grab()
+        if data is not None:
+            seq += 1
+            last_frame = time.time()
+            latest = (seq, last_frame, data)
+        if time.time() - last_frame > STALL_S:
+            print("データが停止しました。取得プロセスを作り直します", flush=True)
+            return 3
+        while sock.poll(0 if data is not None else 20):
+            sock.recv()  # 内容は見ない (要求 = 最新データ)
+            if latest is None:
+                sock.send_multipart([json.dumps({"ok": False, "error": "no data yet"}).encode()])
+            else:
+                s, t, arrays = latest
+                sock.send_multipart(pack(header | {"seq": s, "time": t}, arrays))
+
+
+def supervise(argv: list[str]) -> None:
+    child = None
+
+    def stop(*_):
+        if child is not None and child.poll() is None:
+            child.kill()
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    failures = 0
+    while True:
+        started = time.time()
+        child = subprocess.Popen([sys.executable, __file__, "--worker", *argv])
+        code = child.wait()
+        failures = failures + 1 if time.time() - started < 15 else 1
+        delay = min(2 + failures, 10)
+        print(f"取得プロセス終了 (code={code}, 連続 {failures} 回)。{delay} 秒後に再起動します", flush=True)
+        if failures == 8:
+            print("何度も失敗しています。センサーの接続 (USB) と他のプロセスを確認してください", flush=True)
+        time.sleep(delay)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("sensor", choices=sorted(PORTS))
+    ap.add_argument("--bind", default="0.0.0.0", help="待ち受けるアドレス (LAN の IP に絞ると安全)")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--lidar-port", default="/dev/ttyUSB0")
+    ap.add_argument("--lidar-baud", type=int, default=230400)
+    ap.add_argument("--lidar-type", choices=["triangle", "tof"], default="triangle")
+    ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    args.port = args.port or PORTS[args.sensor]
+    if args.worker:
+        sys.exit(worker(args))
+    argv = [args.sensor, "--bind", args.bind, "--port", str(args.port), "--lidar-port", args.lidar_port,
+            "--lidar-baud", str(args.lidar_baud), "--lidar-type", args.lidar_type]
+    supervise(argv)
+
+
+if __name__ == "__main__":
+    main()

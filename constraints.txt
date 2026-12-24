@@ -61,7 +61,6 @@ pycparser==3.0
 pydantic==2.12.5
 pydantic-core==2.41.5
 pygments==2.19.2
-pyrealsense2-macosx==2.56.5
 pyserial==3.5
 python-dateutil==2.9.0.post0
 pytz==2026.3.post1

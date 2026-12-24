@@ -19,7 +19,7 @@ def report(ok: bool, label: str, fix: str = "") -> bool:
 def main() -> None:
     results = []
     for module, name in (("lerobot", "LeRobot"), ("zmq", "ZeroMQ"), ("cv2", "OpenCV"), ("scipy", "SciPy"),
-                         ("mlx_vlm", "MLX (SAM3.1)"), ("pyrealsense2", "RealSense")):
+                         ("mlx_vlm", "MLX (SAM3.1)")):
         try:
             importlib.import_module(module)
             results.append(report(True, name))
@@ -28,13 +28,14 @@ def main() -> None:
     results.append(report(shutil.which("claude") is not None, "Claude Code (claude コマンド)", "手順 2"))
     ip = config.load().get("remote_ip", "")
     results.append(report(bool(ip) and "X" not in ip, 'config.json の "remote_ip"', "手順 5"))
-    try:
-        from tissue_pickup.vision import camera
+    from tissue_pickup import sensors
 
-        camera.fetch_frame()
-        results.append(report(True, "カメラの配信 (camera_server.py)"))
-    except Exception as e:  # 調べるだけなので、どんな失敗も表示して続ける
-        results.append(report(False, f"カメラの配信: {e}", "手順 4"))
+    for name, label in (("d435", "前面 D435"), ("gemini", "手首 Gemini 360"), ("lidar", "LiDAR T-mini Plus")):
+        try:
+            sensors.fetch(name)
+            results.append(report(True, f"Pi の配信: {label}"))
+        except Exception as e:  # 調べるだけなので、どんな失敗も表示して続ける
+            results.append(report(False, f"Pi の配信 ({label}): {e}", "Pi で ./pi/run_sensors.sh (README の手順 3, 4)"))
     if ip and "X" not in ip:
         try:
             from tissue_pickup.robot import arm, connection

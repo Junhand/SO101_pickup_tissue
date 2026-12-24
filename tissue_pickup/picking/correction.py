@@ -20,10 +20,10 @@ from tissue_pickup import config
 from tissue_pickup.vision import handeye
 
 POINTS_PATH = config.DATA / "grasp_points.json"
-MAX_CORRECTION_M = 0.07        # これより大きい補正は異常とみなす
+MAX_CORRECTION_M = 0.04        # これより大きい補正は異常とみなす
 SCALE_RANGE = (0.6, 1.4)
 FAR_M = 0.08                   # 記録した測定位置からこれより離れたら警告
-SAME_PLACE_M = 0.015           # この距離以内の記録は新しいもので置き換える
+SAME_PLACE_M = 0.008           # この距離以内の記録は新しいもので置き換える
 
 
 class CorrectionError(RuntimeError):
