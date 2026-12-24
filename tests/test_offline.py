@@ -69,8 +69,52 @@ def test_new_sensors() -> None:
     print("✅ センサーの単体テスト成功")
 
 
+def test_wrist_grasp() -> None:
+    """手首カメラの画像を擬似的に作り、大豆の近くから、合わせ → 下ろす → 閉じる → 持ち上げる、が収束するかを確かめる。"""
+    from tissue_pickup import config as cfgmod
+    from tissue_pickup.picking import wrist_grasp as wg
+    from tissue_pickup.vision import wrist as wrist_mod
+
+    tmp = Path(tempfile.mkdtemp())
+    cfg = arm_control.ArmConfig()
+    cfg.stop_file = str(tmp / "STOP")
+    robot, clock = FakeRobot(cfg.rest), [0.0]
+    arm = arm_control.Arm(robot, cfg, clock=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + max(s, 1e-3)))
+    arm.go_ready()
+    surface = cfgmod.FLOOR_Z + 0.008            # 皿の面
+    center_z = surface + wg.BEAN_R              # 大豆の中心
+    start = kin.pose_of(arm.measured())
+    arm.move_tip(0.20, 0.0, cfgmod.FLOOR_Z + 0.07, wg.PITCH, 0.0)
+    tip0 = kin.pose_of(arm.measured())
+    bean = (tip0["x"] - 0.012, tip0["y"] + 0.008)     # 先端から、後ろ 12mm、左 8mm
+
+    def frame(robot_=None):
+        t = kin.pose_of(arm.measured())
+        d_surface = wg.D_TIP + (t["z"] - surface)
+        d_c = wg.D_TIP + (t["z"] - center_z)
+        s = wg.px_per_mm(d_c)
+        ax, ay = wg.axis_pixel(d_c)
+        px, py = ax - (bean[1] - t["y"]) * 1000 * s, ay - (bean[0] - t["x"]) * 1000 * s
+        img = np.full((480, 640, 3), 240, np.uint8)
+        cv2.ellipse(img, (round(px), round(py)), (round(wg.BEAN_MM * s * 0.5), round(wg.BEAN_MM * s * 0.37)), 0, 0, 360, (150, 190, 215), -1)
+        return {"color": img, "depth": np.full((480, 640), d_surface, np.float32), "source": "fake"}
+
+    import cv2
+
+    wrist_mod.frame = frame
+    g = wg.WristGrasp(arm, log=lambda *a: None, save_dir=tmp)
+    assert g.grasp(), "合わせて掴む流れが完了しませんでした"
+    end = kin.pose_of(arm.measured())
+    assert end["z"] > center_z + 0.02, end      # 持ち上げた後
+    assert robot.q["gripper"] >= 10, robot.q["gripper"]   # 閉じている (擬似の腕は、物があると 10 以下に閉じない)
+    # 閉じた位置 (持ち上げ前) は、大豆の真上にあったはず: 持ち上げ後の xy が大豆の位置に近い
+    assert abs(end["x"] - bean[0]) < 0.0025 and abs(end["y"] - bean[1]) < 0.0025, (end, bean)
+    print("✅ 手首カメラだけの掴み (擬似画像): 合わせて、下ろして、閉じて、持ち上げる")
+
+
 def main() -> None:
     test_new_sensors()
+    test_wrist_grasp()
     tmp = Path(tempfile.mkdtemp())
     cfg = arm_control.ArmConfig()
     cfg.stop_file = str(tmp / "STOP")
