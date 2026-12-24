@@ -267,7 +267,7 @@ LiDAR を Pi の USB から取ると、起動時の最大 約 1A が加わって
 | 電源 | 規格 | 出典 |
 | --- | --- | --- |
 | LeKiwi のバッテリー | **12V 4500mAh リチウム**。公称エネルギーは 12V × 4.5Ah = **約 54Wh** (計算値) | [Seeed LeKiwi Full Kit (12V)](https://jp.seeedstudio.com/LeKiwi-Full-Kit-12V-Verision.html) の部品表 |
-| 降圧モジュール (12V → 5V) | 部品表に 1 個。**型番と定格出力電流 (A) は記載なし** (基板の刻印で確認する) | 同上。[Seeed の資料](https://files.seeedstudio.com/Bazaar/product_pdf/E2025090401.pdf)にも定格なし |
+| 降圧モジュール (12V → 5V) | 基板の印字は **HW-688**。販売店の記載は 入力 DC 9〜36V、出力 5.2V / 5A / 25W (入力 9〜24V なら最大 6A とする店もあり、32〜36V では 3.5A)。出力は USB-A とネジ端子。**製造元のデータシートは未確認**で、同じ名前で定格の違う基板もあるため目安 | 実機の写真と、[Makerlab](https://makerlab-electronics.com/products/24v-12v-to-5v-buck-converter-usb-mobile-phone-dc-dc-step-down-module-lm2596s-hw-688-hcw-p715) などの販売ページ。Seeed のページと[資料](https://files.seeedstudio.com/Bazaar/product_pdf/E2025090401.pdf)には定格なし |
 | AC アダプタ | 12V 2A (キット付属) | 同上 |
 | サーボ (STS3215) | 定格電流 **900mA** / 個 (12V 系統) | Seeed のデータシート。降圧モジュールの負荷にはならない |
 | **LiDAR 用のモバイルバッテリー** | 5V で **1A 以上**を出せること (LiDAR の起動時 最大 約 1A)。**機種・容量は未記入** → 下の欄に書く | LiDAR の規格は前節 |
@@ -282,7 +282,7 @@ LiDAR 用のモバイルバッテリーの機種 (自分の環境に合わせて
 
 注意:
 
-- Pi の 5V は、**降圧モジュールの定格出力 (A) が分かるまで、USB の電流制限を外さない**でください ([規格の節](#センサーの電力と-usb-の規格))。
+- 降圧モジュール (HW-688) の出力は USB-A で PD ができず、Pi は 5A 電源と認識できません。USB-A → USB-C のケーブルが**細いと 3A を超えて通せません**。`usb_max_current_enable=1` にしたら、必ず `vcgencmd pmic_read_adc | grep EXT5V_V` が **4.9V 以上**、`vcgencmd get_throttled` が `0x0` であることを確認し、下回るなら設定を戻してください。以前は定格が分からなかったため、制限を外さないようにしていました ([規格の節](#センサーの電力と-usb-の規格))。
 - モバイルバッテリーは、**電流が小さいと自動で出力を止める**機種があります。LiDAR は動作時 約 0.3〜0.5A ですが、止まる場合は「低電流モード」のある機種か、常時出力のものを使います。
 - バッテリーの残量が減ると、LiDAR の回転が不安定になり、チェックサムエラー (`Checksum error`) が増えることがあります。
 
