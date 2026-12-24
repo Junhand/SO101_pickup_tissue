@@ -67,7 +67,7 @@ CALIBRATION_ROI = tuple(_config.get("calibration_roi", (150, 130, 540, 440)))  #
 
 # 掴む対象 (大豆) と、ピンセットで掴むときの寸法。config.json の "target" で上書きできる
 TARGET = {"name": "soybean", "prompts": ["soybean", "small bean"], "size_m": [0.004, 0.016],
-          "height_m": 0.008, **_config.get("target", {})}
+          "height_m": 0.008, "surface_h_m": 0.008, **_config.get("target", {})}
 
 # 手首カメラ (Gemini) とピンセットの幾何。config.json の "wrist" で上書きできる。
 #   tip_px  : 画像の中で、ピンセットの 2 本の先端の中点の画素 (カメラは腕に固定なので一定)

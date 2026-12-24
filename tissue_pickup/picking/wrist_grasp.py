@@ -3,8 +3,9 @@ wrist_grasp.py — 手首カメラ (Gemini) だけで、皿の上の大豆 1 粒
 
 前提: 腕は、掴みたい大豆の近く (ピンセットの先端の前後左右 数 cm 以内、床から 7cm 前後) の真上にある。
 手順 (今日の手動の手順と同じ):
-  1. 手首画像で、ピンセットの軸 (先端の真下) に最も近い大豆を探す。深度で、大豆の周りの皿の面までの距離を測り、
-     大豆の中心 (面の 4mm 上) までの距離 D から、先端の真下の画素 (視差を補正) と、画素/mm を求める。
+  1. 手首画像で、ピンセットの軸 (先端の真下) に最も近い大豆を探す。先端の高さと、設定した皿の面の高さ (surface_h_m) から、
+     大豆の中心 (面の 4mm 上) までの距離 D を求め、先端の真下の画素 (視差を補正) と、画素/mm を求める。
+     (深度は、高さの決定には使わない。誤差が大きいため。設定とずれていたら警告するだけ)
   2. 画像の差から、前後左右の修正量 [mm] を求めて動かす。許容 (3mm → 1.5mm) に入るまで繰り返す。
   3. 先端が、大豆の中心の 1cm 上になるまで下ろし、もう一度合わせる。
   4. 大豆の中心の高さまで下ろして閉じ、持ち上げて、挟んだか確認する。
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import time
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +36,12 @@ TIP_PX = tuple(float(v) for v in W["tip_px"])
 D_TIP = float(W["d_tip_m"])           # カメラから先端までの距離 [m]
 BEAN_MM = float(W["bean_mm"])
 BEAN_R = 0.004                        # 大豆の中心は、乗っている面の 4mm 上 [m]
+SURFACE_H = float(config.TARGET.get("surface_h_m", 0.008))   # 大豆が乗っている面 (皿の底) の、床からの高さ [m]。config.json の target で設定
+
+
+def bean_center_z() -> float:
+    """大豆の中心の高さ (手先の z と同じ座標) = 床 + 面の高さ + 大豆の半径。"""
+    return config.FLOOR_Z + SURFACE_H + BEAN_R
 PITCH = 90.0
 TOL_FAR_MM, TOL_NEAR_MM = 3.0, 1.5    # 位置の許容。先端が大豆の中心の 1.6cm より上なら FAR、以下なら NEAR
 NEAR_GAP = 0.016
@@ -100,43 +108,44 @@ class WristGrasp:
         self.n_images = 0
 
     # ---- 計測
-    def capture(self, n: int = 3) -> tuple[np.ndarray, np.ndarray]:
+    def capture(self, n: int = 3) -> tuple[np.ndarray, np.ndarray | None]:
         frames = []
         for _ in range(n):
             f = wrist.frame(self.arm.robot)
-            if f is None or f.get("depth") is None:
-                raise GraspError("手首カメラの画像と深度が取れません (pi/sensor_server.py gemini は起動していますか)")
+            if f is None:
+                raise GraspError("手首カメラの画像が取れません (pi/sensor_server.py gemini は起動していますか)")
             frames.append(f)
             time.sleep(0.05)
+        if frames[-1].get("depth") is None:
+            return frames[-1]["color"], None
         depth = np.stack([f["depth"] for f in frames]).astype(np.float32)
         depth = np.where(depth > 0, depth, np.nan)
-        with np.errstate(all="ignore"):
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
             med = np.nanmedian(depth, axis=0)
         return frames[-1]["color"], np.nan_to_num(med, nan=0.0)
 
     def analyze(self) -> Analysis | None:
         color, depth = self.capture()
-        d_guess = D_TIP
-        bean = None
-        for _ in range(3):   # 面までの距離で、先端の真下の画素が変わるので、収束するまで繰り返す
-            ax, ay = axis_pixel(d_guess)
-            diam = px_per_mm(d_guess) * BEAN_MM * 0.8
-            bean = beans.local_bean(color, (ax, ay), radius=70.0, diam_px=diam)
-            if bean is None:
-                return None
-            ds = surface_depth(depth, color, bean)
-            if ds is None:
-                return None
-            d_c = ds - BEAN_R
-            if abs(d_c - d_guess) < 0.003:
-                break
-            d_guess = d_c
+        z = kin.pose_of(self.arm.measured())["z"]
+        gap = z - bean_center_z()                       # 先端が、大豆の中心より上にある高さ [m]
+        d_c = D_TIP + gap                                # カメラから大豆の中心までの距離 [m]
+        if d_c < 0.05:
+            raise GraspError(f"先端が大豆の中心より {abs(gap) * 100:.1f}cm 下です。設定 (floor_z, surface_h_m) を確認してください")
         s = px_per_mm(d_c)
+        ax, ay = axis_pixel(d_c)
+        bean = beans.local_bean(color, (ax, ay), radius=70.0, diam_px=s * BEAN_MM * 0.8)
+        if bean is None:
+            return None
         if not (0.35 * BEAN_MM * s <= bean.diameter_px <= 1.3 * BEAN_MM * s):
             self.log(f"  検出した塊の大きさ {bean.diameter_px:.0f}px が、大豆の見込み (約 {0.75 * BEAN_MM * s:.0f}px) と違います")
             return None
+        if depth is not None and (ds := surface_depth(depth, color, bean)) is not None:
+            expect = D_TIP + gap + BEAN_R
+            if abs(ds - expect) > 0.025:
+                self.log(f"  ⚠️ 深度では、面までの距離 {ds * 100:.1f}cm (設定からの見込み {expect * 100:.1f}cm)。皿の高さ surface_h_m を確認してください")
         dx, dy = correction_mm((bean.x, bean.y), d_c)
-        a = Analysis(bean, d_c, d_c - D_TIP, dx, dy, color)
+        a = Analysis(bean, d_c, gap, dx, dy, color)
         self._save(a)
         return a
 
@@ -193,7 +202,7 @@ class WristGrasp:
             self.log("  最後の確認で、位置が合っていません")
             return False
         p = self.tip()
-        z_goal = p["z"] - a.gap
+        z_goal = bean_center_z() - 0.001          # 今日の手動の成功例と同じ: 大豆の中心の 1mm 下
         if z_goal < arm.cfg.z_min:
             self.log(f"  大豆の高さまで下ろすと下限 (z={arm.cfg.z_min}) を割ります。中止します")
             return False
