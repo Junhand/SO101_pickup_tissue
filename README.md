@@ -243,6 +243,25 @@ mise run sensors
   `check_sensors.py` が「監視範囲の侵入」を表示するので、ロボットの前に手や足を出して反応を確認してください。
   車体や支柱が写る角度は `lidar.ignore_deg` に入れます。
 
+### センサーの電力と USB の規格
+
+給電の計画に使う値です。**公式の値と、フォーラムなどの二次情報の値を分けて書きます。** 二次情報は目安で、実機で測った値ではありません。
+
+| 機器 | 接続 | 電圧 | 電流・電力 | 出典 |
+| --- | --- | --- | --- | --- |
+| RealSense D435 | USB 3.0 (Type-C) | 5V (USB) | 接続時 約 110mA、動作時 約 440mA (ユーザーの実測)。計画値は 1 台あたり最大 約 2W | 二次情報: [Intel community](https://community.intel.com/t5/Items-with-no-label/D435-Power-Management/m-p/565217)、[RealSense サポート](https://support.realsenseai.com/hc/en-us/community/posts/46791367784979/comments/46793922394003)。公式: [D400 データシート](https://www.realsenseai.com/wp-content/uploads/2026/03/RealSense-D400-Series-Datasheet-Mar-2026.pdf) の "Vision Processor D4 Power Requirements" |
+| Orbbec Gemini 305 | USB | 5V DC | **700mA 以上**を要求。平均消費電力 2.0W 未満。ピークの記載なし | 公式: [データシート](https://new-orbbec3d-s3.s3.amazonaws.com/wp-content/uploads/2026/01/06031142/Orbbec_Gemini-305-Datasheet-V1.0_20260105.pdf)、[Orbbec Store](https://store.orbbec.com/products/gemini-305) |
+| YDLIDAR T-mini Plus | USB アダプタ基板 (シリアル 230400 baud) | 4.8〜5.2V (推奨 5V) | 推奨電源 **1A**。起動時 標準 840mA / 最大 1000mA、動作時 標準 340mA / 最大 480mA | 電圧と推奨 1A は公式の[データシート](https://cdn.soselectronic.com/productdata/6e/cf/9b94bb2f/t-mini-plus.pdf)。電流の内訳は二次情報 ([RoboShop](https://www.robotshop.com/products/ydlidar-t-mini-plus-2d-compact-lidar-sensor)) |
+| Raspberry Pi 5 (USB 側) | USB-A × 4 | 5V | 5V/5A の PD 電源でないと **USB 全体で 600mA**。`usb_max_current_enable=1` で 1.6A | 公式: [USB Power Delivery on Raspberry Pi 5](https://pip-assets.raspberrypi.com/categories/685-app-notes-guides-whitepapers/documents/RP-009856-WP-1-USB%20Power%20delivery%20on%20Raspberry%20Pi%205.pdf) |
+
+見積もり: Pi の USB から取るのは D435 (約 0.4〜0.5A) + Gemini (0.7A 要求) + モーター基板で、**約 1.1〜1.3A** です。Pi の制限 (600mA) を超え、制限を外した上限 (1.6A) には収まります。
+LiDAR を Pi の USB から取ると、起動時の最大 約 1A が加わって上限を超えるので、**LiDAR は別電源 (モバイルバッテリー)** にします。
+
+制限を外す方法は 2 つあります。
+
+1. **セルフパワーの USB 3.0 ハブ**を経由して D435 と Gemini をつなぐ (降圧モジュールの能力が不明でも安全)。
+2. 降圧モジュールが **5A 以上**と分かっていれば、Pi で `/boot/firmware/config.txt` に `usb_max_current_enable=1` を追記して再起動する。5V の供給が足りないまま行うと、Pi が電圧低下で落ちるおそれがあります。
+
 ### LiDAR の給電 (必ず読む)
 
 > Pi 5 の USB は、PD 電源でないと全体で 600mA に制限されます。そのため、Gemini は 640×480・15fps に下げ、センサーは 3 秒ずつずらして起動しています。
