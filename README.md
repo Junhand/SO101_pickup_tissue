@@ -198,10 +198,10 @@ alias lr='pixi run --manifest-path ~/SO101_pickup_tissue/pi/pixi.toml'
 lr lerobot-find-port
 
 # 4. モーターの ID を設定する (新しく組み立てた場合だけ)
-lr lerobot-setup-motors --robot.type=lekiwi --robot.port=/dev/ttyACM0
+lr lerobot-setup-motors --robot.type=lekiwi --robot.port=/dev/ttyACM0 --robot.cameras='{}'
 
-# 5. 腕を校正する (画面の指示に従う)
-lr lerobot-calibrate --robot.type=lekiwi --robot.id=my_follower_kiwi --robot.port=/dev/ttyACM0
+# 5. 腕を校正する (画面の指示に従う。lekiwi_host を止めてから。--robot.cameras='{}' は、カメラを配信サーバーが使っているため)
+lr lerobot-calibrate --robot.type=lekiwi --robot.id=my_follower_kiwi --robot.port=/dev/ttyACM0 --robot.cameras='{}'
 
 # 6. Pi の IP アドレスを調べる (Mac の config.json に書く)
 hostname -I
