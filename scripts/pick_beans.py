@@ -15,7 +15,7 @@ import time
 import cv2
 import numpy as np
 
-from tissue_pickup import config
+from tissue_pickup import config, runlog
 from tissue_pickup.picking import wrist_grasp as wg
 from tissue_pickup.robot import arm as arm_control
 from tissue_pickup.robot import connection
@@ -56,50 +56,62 @@ def main() -> None:
     connection.quiet_client_log()
     arm = arm_control.Arm(connection.connect(config.remote_ip()))
     g = wg.WristGrasp(arm)
+    rec = g.rec = runlog.Recorder("pick_beans")
+    print(f"記録: {rec.path}")
     ok_count, tried = 0, []
     spots = [(0.0, 0.0), (-0.03, 0.0), (0.0, 0.03), (-0.03, 0.03), (-0.015, 0.015), (0.0, 0.05), (-0.03, 0.05), (-0.05, 0.02)]   # 前 (+x) と右 (-y) は届かない
     try:
         for n in range(1, args.n + 1):
             print(f"\n=== {n}/{args.n} 粒目 ===")
-            arm.set_gripper(arm.cfg.gripper_open)
-            sx, sy, sz = args.search
-            arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
-            q = arm.measured()
-            tip = kin.pose_of(q)
-            cands = candidates(g, tip, q["shoulder_pan"])
-            cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
+            with rec.phase("search"):
+                arm.set_gripper(arm.cfg.gripper_open)
+                sx, sy, sz = args.search
+                arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
+                q = arm.measured()
+                tip = kin.pose_of(q)
+                cands = candidates(g, tip, q["shoulder_pan"])
+                cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
             if not cands:
                 print("孤立した大豆が見つかりません。終了します")
+                rec.fail("no_candidate")
+                rec.end(False, n=n)
                 break
             _, b, x, y = cands[0]
             tried.append((x, y))
             print(f"候補 {len(cands)} 粒。選んだ豆: 画素 ({b.x:.0f},{b.y:.0f}) 孤立度 {b.free:.1f} → x={x:.3f} y={y:.3f}")
             try:
-                arm.move_tip(x, y, APPROACH_Z, wg.PITCH, 0.0)
+                with rec.phase("approach"):
+                    arm.move_tip(x, y, APPROACH_Z, wg.PITCH, 0.0)
                 held = g.grasp()
             except (wg.GraspError, arm_control.ArmError, kin.IKError) as e:
                 print(f"  ■ {e}")
+                rec.fail(type(e).__name__)
                 held = False
             p = g.tip()
             if not held:
                 print("  ❌ 掴めませんでした。次へ")
                 arm.set_gripper(arm.cfg.gripper_open)
                 g.goto(p["x"], p["y"], max(p["z"], 0.03), p["roll"])
+                rec.end(False, n=n, bean_xy=[round(x, 4), round(y, 4)], free=round(b.free, 2), battery_v=arm.battery_v())
                 continue
             ox, oy = spots[ok_count % len(spots)]
             dx, dy, dz = args.drop[0] + ox, args.drop[1] + oy, args.drop[2]
             print(f"  ✅ 掴みました。右の皿 ({dx:.3f},{dy:.3f}) へ運びます")
-            g.goto(p["x"], p["y"], max(p["z"], 0.04), p["roll"])
-            try:
-                arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
-            except kin.IKError:                     # 届かなければ、基準の位置へ
-                dx, dy = args.drop[0], args.drop[1]
-                arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
-            arm.move_tip(dx, dy, dz, wg.PITCH, 0.0)
-            arm.set_gripper(arm.cfg.gripper_open)
-            time.sleep(0.3)
-            arm.move_tip(dx, dy, 0.043, wg.PITCH, 0.0)
+            with rec.phase("carry"):
+                g.goto(p["x"], p["y"], max(p["z"], 0.04), p["roll"])
+                try:
+                    arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
+                except kin.IKError:                     # 届かなければ、基準の位置へ
+                    dx, dy = args.drop[0], args.drop[1]
+                    arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
+                arm.move_tip(dx, dy, dz, wg.PITCH, 0.0)
+            with rec.phase("release"):
+                arm.set_gripper(arm.cfg.gripper_open)
+                time.sleep(0.3)
+                arm.move_tip(dx, dy, 0.043, wg.PITCH, 0.0)
             ok_count += 1
+            row = rec.end(True, n=n, bean_xy=[round(x, 4), round(y, 4)], free=round(b.free, 2), battery_v=arm.battery_v())
+            print(f"  所要 {row['total_s']:.1f} 秒 {row['phases']}")
             print(f"  放しました (ここまで成功 {ok_count} / 試行 {n})")
     except KeyboardInterrupt:
         print("\n⏹ 停止します")

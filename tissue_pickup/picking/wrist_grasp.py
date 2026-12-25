@@ -24,7 +24,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from tissue_pickup import config
+from tissue_pickup import config, runlog
 from tissue_pickup.robot import arm as arm_control
 from tissue_pickup.robot import connection
 from tissue_pickup.robot import kinematics as kin
@@ -95,6 +95,7 @@ class WristGrasp:
         arm.cfg.settle_tol = min(arm.cfg.settle_tol, SETTLE_TOL_DEG)
         arm.cfg.settle_s = max(arm.cfg.settle_s, SETTLE_S)
         self.n_images = 0
+        self.rec = runlog.Recorder(enabled=False)    # 呼び出し側が差し替えると、区間の時間と失敗理由を残す
 
     # ---- 計測
     def capture(self, n: int = 3) -> np.ndarray:
@@ -150,9 +151,11 @@ class WristGrasp:
             b = beans.local_bean(color, GRIP_PX, radius=35.0, diam_px=s_px * BEAN_MM * 0.8)
             if b is None:
                 self.log("  豆の高さで、豆を見失いました")
+                self.rec.fail("lost_at_level")
                 return False
             front, left = -(b.y - GRIP_PX[1]) / s_px, -(b.x - GRIP_PX[0]) / s_px
             err = float(np.hypot(front, left))
+            self.rec.count("refine_iters")
             self.log(f"  [点合わせ {k}] 豆 ({b.x:.0f},{b.y:.0f})px → 閉じる点 ({GRIP_PX[0]:.0f},{GRIP_PX[1]:.0f}): 前後 {front:+.1f} 左右 {left:+.1f} mm")
             self.n_images += 1
             vis = beans.draw(color, [b], b)
@@ -171,17 +174,24 @@ class WristGrasp:
             else:
                 self.goto(p["x"] + dx / 1000, p["y"] + dy / 1000, z_goal, p["roll"])
         self.log("  点合わせが収束しませんでした")
+        self.rec.fail("refine_no_converge")
         return False
 
     # ---- 掴む
     def grasp(self, close: bool = True) -> bool:
+        with self.rec.phase("grasp_total"):
+            return self._grasp(close)
+
+    def _grasp(self, close: bool) -> bool:
         arm = self.arm
         start = self.tip()
         arm.set_gripper(arm.cfg.gripper_open)
         for it in range(1, MAX_ITER + 1):
+            self.rec.count("align_iters")
             a = self.analyze()
             if a is None:
                 self.log("  先端の近くに、大豆を見つけられません")
+                self.rec.fail("lost_bean")
                 return False
             p = self.tip()
             near = a.gap <= NEAR_GAP
@@ -194,6 +204,7 @@ class WristGrasp:
                 nx, ny = p["x"] + a.dx_mm * k / 1000, p["y"] + a.dy_mm * k / 1000
                 if np.hypot(nx - start["x"], ny - start["y"]) > MAX_DRIFT_M:
                     self.log("  開始位置から大きく離れるので、中止します")
+                    self.rec.fail("drift")
                     return False
                 self.goto(nx, ny, p["z"], p["roll"])
                 continue
@@ -205,30 +216,39 @@ class WristGrasp:
             break
         else:
             self.log("  合いませんでした (回数の上限)")
+            self.rec.fail("align_no_converge")
             return False
         # 最後: 大豆の中心の高さまで下ろして、閉じる
         a = self.analyze()
         if a is None or a.error_mm > TOL_NEAR_MM * 1.5:
             self.log("  最後の確認で、位置が合っていません")
+            self.rec.fail("final_check")
             return False
         p = self.tip()
         z_goal = bean_center_z() + CLOSE_ABOVE
         if z_goal < arm.cfg.z_min:
             self.log(f"  大豆の高さまで下ろすと下限 (z={arm.cfg.z_min}) を割ります。中止します")
+            self.rec.fail("below_zmin")
             return False
         self.log(f"  大豆の中心の高さまで {a.gap * 100:.1f}cm 下ろして閉じます")
-        self.goto(p["x"], p["y"], z_goal, p["roll"])
-        if not self.refine_at_level(z_goal):
-            return False
+        with self.rec.phase("descend"):
+            self.goto(p["x"], p["y"], z_goal, p["roll"])
+        with self.rec.phase("refine"):
+            if not self.refine_at_level(z_goal):
+                return False
         p = self.tip()
         if not close:
             self.log("  --no-close: 大豆の高さで、開いたまま止めます")
             return True
-        grip = arm.set_gripper(arm.cfg.gripper_closed)
+        with self.rec.phase("close"):
+            grip = arm.set_gripper(arm.cfg.gripper_closed)
         self.log(f"  閉じました: 実測 {grip['measured']} (空 {arm.cfg.gripper_empty_closed}) 挟んでいる={grip['holding']}")
-        self.goto(p["x"], p["y"], z_goal + LIFT_M, p["roll"])
+        with self.rec.phase("lift"):
+            self.goto(p["x"], p["y"], z_goal + LIFT_M, p["roll"])
         holding = arm.measured()["gripper"] - arm.cfg.gripper_empty_closed > arm.cfg.grasp_margin
         self.log(f"  持ち上げました: グリッパー {arm.measured()['gripper']:.1f} 挟んでいる={holding}")
+        if not holding:
+            self.rec.fail("empty_after_lift")
         return bool(holding)
 
 
