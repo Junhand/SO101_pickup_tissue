@@ -98,6 +98,7 @@ class Arm:
         self.grip_cmd: float | None = None
         self._warned_battery = False
         self.grasp: dict | None = None          # 直近の把持 {"contact": 値, "hold": 指令}
+        self.action_log: list | None = None     # 記録中は、指令のたびに (時刻, 関節の指令, グリッパーの指令) を足す (tissue_pickup/recording.py)
 
     # ------------------------------------------------------------ 状態と通信
     def measured(self) -> dict:
@@ -141,6 +142,8 @@ class Arm:
     def _write(self, arm_cmd: np.ndarray, grip: float) -> None:
         action = {f"arm_{j}.pos": float(v) for j, v in zip(kin.ARM_JOINTS, arm_cmd)}
         action |= {"arm_gripper.pos": float(grip), "x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0}
+        if self.action_log is not None:
+            self.action_log.append((time.time(), np.array(arm_cmd, float), float(grip)))
         self.robot.send_action(action)
 
     def _vec(self, q: dict) -> np.ndarray:

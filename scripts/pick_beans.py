@@ -15,7 +15,7 @@ import time
 import cv2
 import numpy as np
 
-from tissue_pickup import config, runlog
+from tissue_pickup import config, recording, runlog
 from tissue_pickup.picking import wrist_grasp as wg
 from tissue_pickup.robot import arm as arm_control
 from tissue_pickup.robot import connection
@@ -49,6 +49,7 @@ def main() -> None:
     ap.add_argument("--allow-motion", action="store_true")
     ap.add_argument("-n", type=int, default=3, help="試す回数")
     ap.add_argument("--search", nargs=3, type=float, default=(0.20, 0.06, 0.05), metavar=("X", "Y", "Z"))
+    ap.add_argument("--record", action="store_true", help="1 粒ごとに、学習用の記録 (30fps の画像、関節、電流、指令、結果) を output/episodes/ に残す")
     ap.add_argument("--drop-here", action="store_true", help="いまの手先の (x, y) を、放す位置にする (皿の上へ、先に手で動かしておく)。--drop の z は使う")
     ap.add_argument("--drop", nargs=3, type=float, default=(0.203, -0.16, 0.02), metavar=("X", "Y", "Z"))
     args = ap.parse_args()
@@ -62,6 +63,8 @@ def main() -> None:
         args.drop = (t["x"], t["y"], args.drop[2])
         print(f"放す位置 (いまの手先): x={t['x']:.3f} y={t['y']:.3f}")
     rec = g.rec = runlog.Recorder("pick_beans")
+    ep = recording.Episode(arm, enabled=args.record)
+    rec.sink = ep if args.record else None
     print(f"記録: {rec.path}")
     ok_count, tried = 0, []
     spots = [(0.0, 0.0), (-0.03, 0.0), (0.0, 0.03), (-0.03, 0.03), (-0.015, 0.015), (0.0, 0.05), (-0.03, 0.05), (-0.05, 0.02)]   # 前 (+x) と右 (-y) は届かない
@@ -84,6 +87,7 @@ def main() -> None:
                 break
             _, b, x, y = cands[0]
             tried.append((x, y))
+            ep.start("bean", bean_xy=[round(x, 4), round(y, 4)], free=round(b.free, 2), image_px=[round(b.x), round(b.y)])
             print(f"候補 {len(cands)} 粒。選んだ豆: 画素 ({b.x:.0f},{b.y:.0f}) 孤立度 {b.free:.1f} → x={x:.3f} y={y:.3f}")
             try:
                 with rec.phase("approach"), arm.travel():
@@ -98,6 +102,7 @@ def main() -> None:
                 print("  ❌ 掴めませんでした。次へ")
                 arm.set_gripper(arm.cfg.gripper_open)
                 g.goto(p["x"], p["y"], max(p["z"], 0.03), p["roll"])
+                ep.finish(False, reason=rec.reason)
                 rec.end(False, n=n, bean_xy=[round(x, 4), round(y, 4)], free=round(b.free, 2), battery_v=arm.battery_v())
                 continue
             ox, oy = spots[ok_count % len(spots)]
@@ -117,14 +122,18 @@ def main() -> None:
                 with arm.travel():
                     arm.move_tip(dx, dy, 0.043, wg.PITCH, 0.0)
             ok_count += 1
+            ep.finish(True)
             row = rec.end(True, n=n, bean_xy=[round(x, 4), round(y, 4)], free=round(b.free, 2), battery_v=arm.battery_v())
             print(f"  所要 {row['total_s']:.1f} 秒 {row['phases']}")
             print(f"  放しました (ここまで成功 {ok_count} / 試行 {n})")
     except KeyboardInterrupt:
         print("\n⏹ 停止します")
         arm.stop()
+        ep.finish(False, reason="interrupted")
     except (wg.GraspError, arm_control.ArmError, kin.IKError) as e:
         print(f"■ {e}")
+        ep.finish(False, reason=type(e).__name__)
+    ep.wait()
     print(f"\n結果: {ok_count} / {len(tried)} 粒を、右の皿へ運びました")
 
 

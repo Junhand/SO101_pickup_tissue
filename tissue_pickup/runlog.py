@@ -16,6 +16,7 @@ from tissue_pickup import config
 class Recorder:
     def __init__(self, name: str = "pick", enabled: bool = True):
         self.enabled = enabled
+        self.sink = None     # recording.Episode を入れると、区間の開始・終了を、記録の印にする
         self.path = None
         if enabled:
             d = config.output_dir() / "runs"
@@ -32,9 +33,13 @@ class Recorder:
     @contextmanager
     def phase(self, name: str):
         t = time.monotonic()
+        if self.sink is not None:
+            self.sink.event(name + "_start")
         try:
             yield
         finally:
+            if self.sink is not None:
+                self.sink.event(name + "_end")
             self.phases[name] = round(self.phases.get(name, 0.0) + time.monotonic() - t, 3)
 
     def count(self, key: str, n: int = 1) -> None:

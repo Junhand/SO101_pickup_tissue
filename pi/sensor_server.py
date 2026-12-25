@@ -207,7 +207,7 @@ def worker(args) -> int:
     # 止められたとき (SIGTERM) は、カメラを正しく止める。強制終了すると D435 が異常な状態 (Invalid SKU) になることがある
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
-        return serve(sock, header, grab)
+        return serve(sock, header, grab, args.sensor)
     finally:
         try:
             close()
@@ -215,19 +215,66 @@ def worker(args) -> int:
             pass
 
 
-def serve(sock, header, grab) -> int:
+RECORD_ROOT = os.path.expanduser("~/recordings")
+
+
+class FrameRecorder:
+    """受け取った全フレーム (カラー) を、JPEG で ~/recordings/<名前>/ に保存する。index.csv に (連番, 撮影時刻) を残す。"""
+
+    def __init__(self, name: str, sensor: str):
+        import re
+
+        if not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
+            raise ValueError("名前は英数字と _ - だけ")
+        self.dir = os.path.join(RECORD_ROOT, name, sensor)
+        os.makedirs(self.dir, exist_ok=True)
+        self.index = open(os.path.join(self.dir, "index.csv"), "w")
+        self.index.write("seq,time\n")
+        self.n = 0
+
+    def add(self, seq: int, t: float, color) -> None:
+        import cv2
+
+        cv2.imwrite(os.path.join(self.dir, f"{seq:07d}.jpg"), color, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        self.index.write(f"{seq},{t:.4f}\n")
+        self.n += 1
+
+    def close(self) -> int:
+        self.index.close()
+        return self.n
+
+
+def serve(sock, header, grab, sensor: str = "sensor") -> int:
     latest, seq, last_frame = None, 0, time.time()
+    rec: FrameRecorder | None = None
     while True:
         data = grab()
         if data is not None:
             seq += 1
             last_frame = time.time()
             latest = (seq, last_frame, data)
+            if rec is not None and "color" in data:
+                rec.add(seq, last_frame, data["color"])
         if time.time() - last_frame > STALL_S:
             print("データが停止しました。取得プロセスを作り直します", flush=True)
             return 3
         while sock.poll(0 if data is not None else 20):
-            req = sock.recv()  # b"get" = 全部 / b"jpeg" = カラーだけを JPEG で (約 1/30 の大きさ。Wi-Fi で速い)
+            req = sock.recv()  # b"get" = 全部 / b"jpeg" = カラーだけを JPEG で (約 1/30 の大きさ。Wi-Fi で速い) / rec_start:名前 / rec_stop
+            if req.startswith(b"rec_start:"):
+                try:
+                    if rec is not None:
+                        rec.close()
+                    rec = FrameRecorder(req.split(b":", 1)[1].decode(), sensor)
+                    sock.send(json.dumps({"ok": True, "dir": rec.dir, "time": time.time()}).encode())
+                except Exception as e:  # noqa: BLE001
+                    rec = None
+                    sock.send(json.dumps({"ok": False, "error": str(e)}).encode())
+                continue
+            if req == b"rec_stop":
+                n = rec.close() if rec is not None else 0
+                rec = None
+                sock.send(json.dumps({"ok": True, "frames": n, "time": time.time()}).encode())
+                continue
             if latest is None:
                 sock.send_multipart([json.dumps({"ok": False, "error": "no data yet"}).encode()])
             else:

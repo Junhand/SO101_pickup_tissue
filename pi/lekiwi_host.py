@@ -9,6 +9,8 @@ pi/lekiwi_host.py — lerobot の lekiwi_host に、バッテリー電圧の配�
 from __future__ import annotations
 
 import json
+import os
+import re
 import threading
 import time
 
@@ -16,17 +18,38 @@ import zmq
 
 PORT = 5603
 READ_EVERY_S = 2.0       # 電圧・温度
+FAST_REC_S = 0.0         # 記録中は、観測のたびに読む (バスの時間は増えるが、制御は観測の周期で決まる)
 FAST_EVERY_S = 0.1       # 負荷・電流 (接触の手がかり。バスの時間を使うので、10Hz 程度)
 
 _latest = {"ok": False, "error": "no data yet"}
+_rec = {"file": None, "n": 0}       # 記録中: 観測のたびに 1 行 (関節の位置、負荷、電流) を ~/recordings/<名前>/state.jsonl へ
+ROOT = os.path.expanduser("~/recordings")
 
 
 def _serve() -> None:
     sock = zmq.Context.instance().socket(zmq.REP)
     sock.bind(f"tcp://*:{PORT}")
     while True:
-        sock.recv()
-        sock.send(json.dumps(_latest).encode())
+        req = sock.recv()
+        if req.startswith(b"rec_start:"):
+            name = req.split(b":", 1)[1].decode()
+            try:
+                if not re.fullmatch(r"[A-Za-z0-9_\-]+", name):
+                    raise ValueError("名前は英数字と _ - だけ")
+                if _rec["file"] is not None:
+                    _rec["file"].close()
+                os.makedirs(os.path.join(ROOT, name), exist_ok=True)
+                _rec.update(n=0, file=open(os.path.join(ROOT, name, "state.jsonl"), "w"))
+                sock.send(json.dumps({"ok": True, "time": time.time()}).encode())
+            except Exception as e:  # noqa: BLE001
+                sock.send(json.dumps({"ok": False, "error": str(e)}).encode())
+        elif req == b"rec_stop":
+            f, _rec["file"] = _rec["file"], None
+            if f is not None:
+                f.close()
+            sock.send(json.dumps({"ok": True, "rows": _rec["n"], "time": time.time()}).encode())
+        else:
+            sock.send(json.dumps(_latest).encode())
 
 
 def main() -> None:
@@ -47,7 +70,7 @@ def main() -> None:
                 _latest.pop("error", None)
             except Exception as e:  # noqa: BLE001 — 読めなくても腕の制御は止めない
                 _latest.update(ok=False, error=str(e)[:120])
-        if now - state["fast"] >= FAST_EVERY_S:
+        if now - state["fast"] >= (FAST_REC_S if _rec["file"] is not None else FAST_EVERY_S):
             state["fast"] = now
             try:
                 arm = [m for m in self.bus.motors if m.startswith("arm_")]
@@ -56,6 +79,15 @@ def main() -> None:
                 _latest.update(load={m[4:]: int(v) for m, v in load.items()}, current={m[4:]: int(v) for m, v in cur.items()}, fast_time=now)
             except Exception as e:  # noqa: BLE001
                 _latest["fast_error"] = str(e)[:120]
+        f = _rec["file"]
+        if f is not None:
+            try:
+                row = {"t": now, "pos": {k[4:-4]: float(v) for k, v in obs.items() if k.startswith("arm_") and k.endswith(".pos")},
+                       "load": _latest.get("load"), "current": _latest.get("current"), "ft": _latest.get("fast_time")}
+                f.write(json.dumps(row) + "\n")
+                _rec["n"] += 1
+            except Exception:  # noqa: BLE001
+                pass
         return obs
 
     lekiwi.LeKiwi.get_observation = get_observation
