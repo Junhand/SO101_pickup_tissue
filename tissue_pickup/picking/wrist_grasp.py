@@ -2,21 +2,22 @@
 wrist_grasp.py — 手首カメラ (Gemini) だけで、皿の上の大豆 1 粒をピンセットで掴む (起動は scripts/grasp.py)。
 
 前提: 腕は、掴みたい大豆の近く (ピンセットの先端の前後左右 数 cm 以内、床から 7cm 前後) の真上にある。
-手順 (今日の手動の手順と同じ):
+カメラはピンセットの軸に対して約 30° 傾いている。画素から先端に対する位置を求める幾何 (傾き・回転・先端の奥行き) は、
+scripts/calibrate_wrist.py で測って data/wrist_geometry.json に保存する (tissue_pickup/vision/wrist_geometry.py)。
+手順:
   1. 手首画像で、ピンセットの軸 (先端の真下) に最も近い大豆を探す。先端の高さと、設定した皿の面の高さ (surface_h_m) から、
-     大豆の中心 (面の 4mm 上) までの距離 D を求め、先端の真下の画素 (視差を補正) と、画素/mm を求める。
-     (深度は、高さの決定には使わない。誤差が大きいため。設定とずれていたら警告するだけ)
-  2. 画像の差から、前後左右の修正量 [mm] を求めて動かす。許容 (3mm → 1.5mm) に入るまで繰り返す。
+     大豆の中心 (面の 4mm 上) の水平面を決め、大豆の画素から、先端に対する位置 (前, 左) を幾何で求める。
+  2. その分だけ動かす。許容 (3mm → 1.5mm) に入るまで繰り返す。
   3. 先端が、大豆の中心の 1cm 上になるまで下ろし、もう一度合わせる。
   4. 大豆の中心の高さまで下ろして閉じ、持ち上げて、挟んだか確認する。
-向き: 画像の右 = ロボットの右 (-y)、画像の下 = 後ろ (-x)。
+向き: 画像の右 = ロボットの右 (-y)、画像の下 = 後ろ (-x)。カメラは腕と一緒に回るので、パン角の分だけ補正の向きを回す。
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import time
-import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,13 +29,9 @@ from tissue_pickup.robot import arm as arm_control
 from tissue_pickup.robot import connection
 from tissue_pickup.robot import kinematics as kin
 from tissue_pickup.vision import beans, wrist
+from tissue_pickup.vision import wrist_geometry as geo
 
-W = config.WRIST
-F_PX = float(W["f_px"])
-CENTER = tuple(float(v) for v in W["center"])
-TIP_PX = tuple(float(v) for v in W["tip_px"])
-D_TIP = float(W["d_tip_m"])           # カメラから先端までの距離 [m]
-BEAN_MM = float(W["bean_mm"])
+BEAN_MM = float(config.WRIST["bean_mm"])
 BEAN_R = 0.004                        # 大豆の中心は、乗っている面の 4mm 上 [m]
 SURFACE_H = float(config.TARGET.get("surface_h_m", 0.008))   # 大豆が乗っている面 (皿の底) の、床からの高さ [m]。config.json の target で設定
 
@@ -56,104 +53,70 @@ class GraspError(RuntimeError):
     pass
 
 
-def px_per_mm(d: float) -> float:
-    return F_PX / (d * 1000.0)
-
-
-def axis_pixel(d: float) -> tuple[float, float]:
-    """大豆の中心までの距離 d [m] のとき、先端の真下 (ピンセットの軸の上) に見える画素 (視差の補正)。"""
-    k = D_TIP / d
-    return CENTER[0] + (TIP_PX[0] - CENTER[0]) * k, CENTER[1] + (TIP_PX[1] - CENTER[1]) * k
-
-
-def correction_mm(bean_xy: tuple[float, float], d: float) -> tuple[float, float]:
-    """大豆を先端の真下へ寄せる、腕の動き (前 mm, 左 mm)。画像の右 = ロボットの右、画像の下 = 後ろ。"""
-    ax, ay = axis_pixel(d)
-    s = px_per_mm(d)
-    return -(bean_xy[1] - ay) / s, -(bean_xy[0] - ax) / s
+def to_world(front: float, left: float, pan_deg: float) -> tuple[float, float]:
+    """カメラ (腕の向き) から見た (前, 左) を、土台の (x, y) の差にする。パン角 +は右 (y が負) へ向く。校正はパン角 0 付近で行う。"""
+    phi = -math.radians(pan_deg)
+    return front * math.cos(phi) - left * math.sin(phi), front * math.sin(phi) + left * math.cos(phi)
 
 
 @dataclass
 class Analysis:
     bean: beans.Bean
-    d_center: float      # カメラから大豆の中心までの距離 [m]
     gap: float           # 先端が、大豆の中心より上にある高さ [m] (負なら下)
-    dx_mm: float
+    dx_mm: float         # 土台の座標での修正量 (前 +x, 左 +y)
     dy_mm: float
     image: np.ndarray
+    axis_px: tuple[float, float]
 
     @property
     def error_mm(self) -> float:
         return float(np.hypot(self.dx_mm, self.dy_mm))
 
 
-def surface_depth(depth: np.ndarray, color: np.ndarray, bean: beans.Bean) -> float | None:
-    """大豆の周りの、白い皿の面までの距離 [m] (中央値)。取れなければ None。"""
-    h, w = depth.shape
-    yy, xx = np.mgrid[0:h, 0:w]
-    rr = np.hypot(xx - bean.x, yy - bean.y)
-    r = max(bean.diameter_px / 2, 10.0)
-    hsv = cv2.cvtColor(color, cv2.COLOR_BGR2HSV)
-    plate = (hsv[..., 1] < 50) & (hsv[..., 2] > 195)
-    ring = (rr > 1.1 * r + 6) & (rr < 2.4 * r + 12) & plate & (depth > 0.04) & (depth < 0.6)
-    if ring.sum() < 40:
-        return None
-    return float(np.median(depth[ring]))
-
-
 class WristGrasp:
-    def __init__(self, arm: arm_control.Arm, log=print, save_dir: Path | None = None):
+    def __init__(self, arm: arm_control.Arm, log=print, save_dir: Path | None = None, geometry: geo.Geometry | None = None):
         self.arm, self.log = arm, log
         self.save_dir = save_dir or config.output_dir()
+        self.geo = geometry or geo.Geometry.load()
         self.n_images = 0
 
     # ---- 計測
-    def capture(self, n: int = 3) -> tuple[np.ndarray, np.ndarray | None]:
-        frames = []
+    def capture(self, n: int = 3) -> np.ndarray:
+        color = None
         for _ in range(n):
             f = wrist.frame(self.arm.robot)
             if f is None:
                 raise GraspError("手首カメラの画像が取れません (pi/sensor_server.py gemini は起動していますか)")
-            frames.append(f)
+            color = f["color"]
             time.sleep(0.05)
-        if frames[-1].get("depth") is None:
-            return frames[-1]["color"], None
-        depth = np.stack([f["depth"] for f in frames]).astype(np.float32)
-        depth = np.where(depth > 0, depth, np.nan)
-        with np.errstate(all="ignore"), warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            med = np.nanmedian(depth, axis=0)
-        return frames[-1]["color"], np.nan_to_num(med, nan=0.0)
+        return color
 
     def analyze(self) -> Analysis | None:
-        color, depth = self.capture()
-        z = kin.pose_of(self.arm.measured())["z"]
-        gap = z - bean_center_z()                       # 先端が、大豆の中心より上にある高さ [m]
-        d_c = D_TIP + gap                                # カメラから大豆の中心までの距離 [m]
-        if d_c < 0.05:
+        color = self.capture()
+        q = self.arm.measured()
+        tip = kin.pose_of(q)
+        gap = tip["z"] - bean_center_z()                # 先端が、大豆の中心より上にある高さ [m]
+        if gap < -0.005:
             raise GraspError(f"先端が大豆の中心より {abs(gap) * 100:.1f}cm 下です。設定 (floor_z, surface_h_m) を確認してください")
-        s = px_per_mm(d_c)
-        ax, ay = axis_pixel(d_c)
+        dz = -gap                                        # 先端から見た、大豆の中心の高さ (下が負)
+        ax, ay = self.geo.project((0.0, 0.0, dz))        # 先端の真下の画素
+        s = float(np.hypot(*(self.geo.project((0.0, -0.001, dz)) - np.array([ax, ay]))))   # 画素/mm
         bean = beans.local_bean(color, (ax, ay), radius=70.0, diam_px=s * BEAN_MM * 0.8)
         if bean is None:
             return None
         if not (0.35 * BEAN_MM * s <= bean.diameter_px <= 1.3 * BEAN_MM * s):
             self.log(f"  検出した塊の大きさ {bean.diameter_px:.0f}px が、大豆の見込み (約 {0.75 * BEAN_MM * s:.0f}px) と違います")
             return None
-        if depth is not None and (ds := surface_depth(depth, color, bean)) is not None:
-            expect = D_TIP + gap + BEAN_R
-            if abs(ds - expect) > 0.025:
-                self.log(f"  ⚠️ 深度では、面までの距離 {ds * 100:.1f}cm (設定からの見込み {expect * 100:.1f}cm)。皿の高さ surface_h_m を確認してください")
-        dx, dy = correction_mm((bean.x, bean.y), d_c)
-        a = Analysis(bean, d_c, gap, dx, dy, color)
+        front, left = self.geo.locate(bean.x, bean.y, dz)
+        dx, dy = to_world(front * 1000, left * 1000, q["shoulder_pan"])
+        a = Analysis(bean, gap, dx, dy, color, (ax, ay))
         self._save(a)
         return a
 
     def _save(self, a: Analysis) -> None:
         self.n_images += 1
         vis = beans.draw(a.image, [a.bean], a.bean)
-        ax, ay = axis_pixel(a.d_center)
-        cv2.drawMarker(vis, (round(ax), round(ay)), (255, 0, 0), cv2.MARKER_CROSS, 14, 2)
+        cv2.drawMarker(vis, (round(a.axis_px[0]), round(a.axis_px[1])), (255, 0, 0), cv2.MARKER_CROSS, 14, 2)
         cv2.imwrite(str(self.save_dir / f"grasp_{self.n_images:02d}.png"), vis)
 
     # ---- 動き

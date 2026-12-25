@@ -89,21 +89,27 @@ def test_wrist_grasp() -> None:
     tip0 = kin.pose_of(arm.measured())
     bean = (tip0["x"] - 0.012, tip0["y"] + 0.008)     # 先端から、後ろ 12mm、左 8mm
 
+    from tissue_pickup.vision import wrist_geometry as geo
+
+    geom = geo.Geometry(zt=0.20, alpha=-0.54, beta=0.12)   # 校正の実測に近い値 (傾き -31°)
+
     def frame(robot_=None):
-        t = kin.pose_of(arm.measured())
-        d_surface = wg.D_TIP + (t["z"] - surface)
-        d_c = wg.D_TIP + (t["z"] - center_z)
-        s = wg.px_per_mm(d_c)
-        ax, ay = wg.axis_pixel(d_c)
-        px, py = ax - (bean[1] - t["y"]) * 1000 * s, ay - (bean[0] - t["x"]) * 1000 * s
+        q = arm.measured()
+        t = kin.pose_of(q)
+        phi = -np.radians(q["shoulder_pan"])
+        wx, wy = bean[0] - t["x"], bean[1] - t["y"]          # 世界での、先端からの差
+        front, left = wx * np.cos(phi) + wy * np.sin(phi), -wx * np.sin(phi) + wy * np.cos(phi)
+        dz = center_z - t["z"]
+        px, py = geom.project((front, left, dz))
+        s = float(np.hypot(*(geom.project((0, -0.001, dz)) - geom.project((0, 0, dz)))))
         img = np.full((480, 640, 3), 240, np.uint8)
         cv2.ellipse(img, (round(px), round(py)), (round(wg.BEAN_MM * s * 0.5), round(wg.BEAN_MM * s * 0.37)), 0, 0, 360, (150, 190, 215), -1)
-        return {"color": img, "depth": np.full((480, 640), d_surface, np.float32), "source": "fake"}
+        return {"color": img, "depth": None, "source": "fake"}
 
     import cv2
 
     wrist_mod.frame = frame
-    g = wg.WristGrasp(arm, log=lambda *a: None, save_dir=tmp)
+    g = wg.WristGrasp(arm, log=lambda *a: None, save_dir=tmp, geometry=geom)
     assert g.grasp(), "合わせて掴む流れが完了しませんでした"
     end = kin.pose_of(arm.measured())
     assert end["z"] > center_z + 0.02, end      # 持ち上げた後
