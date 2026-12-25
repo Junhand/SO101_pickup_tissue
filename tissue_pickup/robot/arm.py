@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -40,6 +41,8 @@ class ArmConfig:
     grasp_margin: float = 1.5          # 空閉じの値よりこれ以上開いて止まれば「何か挟んでいる可能性」(実測で調整)
     squeeze: float = 2.0               # 接触位置からさらに閉じる量 (押し込み)。全閉まで締め続けない
     lost_drop: float = 2.0             # 持ち上げ後、接触時よりこれ以上閉じていたら「落とした/潰れた」
+    stall_below: float = 100.0         # グリッパーの実測がこれ未満のときだけ、接触 (止まった) と判定する。速く閉じると、動き出しの遅れを接触と誤る
+    grasp_max: float = 100.0           # 挟んでいるときの実測の上限 (これ以上開いていれば、閉じ切れていない)
     close_rate: float = 25.0           # 閉じる速さ [値/s]
     z_min: float = round(config.FLOOR_Z + 0.003, 4)  # 手先 (ピンセットの先) の下限 [m, 土台基準]。既定は床の 3mm 上
     x_range: tuple = (0.15, 0.34)      # move_tip で指定できる範囲 [m]
@@ -51,6 +54,8 @@ class ArmConfig:
     hz: float = 30.0
     ki: float = 1.5                    # 積分補正のゲイン [1/s]
     integ_max: float = 6.0             # 積分補正の上限 [度]
+    min_move_s: float = 0.6            # 1 回の移動の最短時間 [s]
+    grip_hold_s: float = 0.6           # グリッパーを動かした後の保持時間 [s]
     settle_s: float = 2.5
     settle_tol: float = 0.8            # [度]
     abort_error: float = 18.0          # 移動中の追従ずれがこれを超えたら中止 [度]
@@ -214,7 +219,7 @@ class Arm:
         full = prefix + path[1:] if prefix else path
         self._check_path(full, "move_tip")
         joint_len = sum(float(np.max(np.abs(b - a))) for a, b in zip(full, full[1:]))
-        return full, max(dist / self.cfg.tip_speed, joint_len / self.cfg.joint_speed, 0.6) * 1.2
+        return full, max(dist / self.cfg.tip_speed, joint_len / self.cfg.joint_speed, self.cfg.min_move_s) * 1.2
 
     def _folded(self, q: np.ndarray) -> bool:
         """中間姿勢より折りたたまれた側にいるか (肩が後ろに倒れ、肘が畳まれている)。"""
@@ -314,6 +319,17 @@ class Arm:
         via = None if self._folded(self._start()) else [self._vec(self.cfg.pre_park)]
         return self.move_joints_to(self._vec(self.cfg.rest), "go_rest", via)
 
+    @contextmanager
+    def travel(self, tip_speed: float = 0.25, joint_speed: float = 100.0, settle_tol: float = 1.5, settle_s: float = 1.5):
+        """精度が要らない移動 (探す、運ぶ、放す) を、速く行う。抜けると、元の設定に戻す。"""
+        c = self.cfg
+        keep = (c.tip_speed, c.joint_speed, c.settle_tol, c.settle_s)
+        c.tip_speed, c.joint_speed, c.settle_tol, c.settle_s = tip_speed, joint_speed, max(settle_tol, c.settle_tol), min(settle_s, c.settle_s)
+        try:
+            yield
+        finally:
+            c.tip_speed, c.joint_speed, c.settle_tol, c.settle_s = keep
+
     def _hold_gripper(self, seconds: float) -> None:
         for _ in range(max(int(seconds * self.cfg.hz), 1)):
             self._send(self.plan + self.integ, self.grip_cmd)
@@ -336,7 +352,7 @@ class Arm:
                 self.grip_cmd = begin + (value - begin) * i / n
                 self._send(self.plan + self.integ, self.grip_cmd)
                 self.sleep(1.0 / c.hz)
-            self._hold_gripper(0.6)
+            self._hold_gripper(c.grip_hold_s)
             return {"command": round(value, 1), "measured": round(self.measured()["gripper"], 1), "holding": None}
         goal, previous, stalls, contact = max(start, value), start, 0, None
         self.grip_cmd = goal
@@ -348,16 +364,16 @@ class Arm:
             self.sleep(1.0 / c.hz)
             now = self.measured()["gripper"]
             # 指令より明らかに遅れていて、ほとんど進まない状態が続けば接触
-            stalls = stalls + 1 if (now - goal > c.grasp_margin and previous - now < step * 0.3) else 0
+            stalls = stalls + 1 if (now < c.stall_below and now - goal > c.grasp_margin and previous - now < step * 0.3) else 0
             previous = now
             if stalls >= 6:
                 contact = now
                 break
         if contact is not None:
             self.grip_cmd = max(contact - c.squeeze, value)
-        self._hold_gripper(0.6)
+        self._hold_gripper(c.grip_hold_s)
         measured = self.measured()["gripper"]
-        holding = measured - c.gripper_empty_closed > c.grasp_margin
+        holding = c.grasp_margin < measured - c.gripper_empty_closed and measured < c.grasp_max
         if holding:
             self.grasp = {"contact": measured, "hold": self.grip_cmd}
         return {"command": round(self.grip_cmd, 1), "measured": round(measured, 1),

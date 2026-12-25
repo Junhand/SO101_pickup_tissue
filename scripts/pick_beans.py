@@ -35,7 +35,7 @@ def candidates(g: wg.WristGrasp, tip: dict, pan: float):
     for b in beans.all_beans(color, diam_px=s * wg.BEAN_MM * 0.8):
         if b.free < FREE_MIN or not (0.35 * wg.BEAN_MM * s <= b.diameter_px <= 1.3 * wg.BEAN_MM * s):
             continue
-        if b.y > 190 or b.x < 20 or b.x > 620:
+        if b.y > 190 or b.y < 25 or b.x < 20 or b.x > 620:   # 画像の端 (皿の縁の外へ出る) は選ばない
             continue
         front, left = g.geo.locate(b.x, b.y, dz)
         dx, dy = wg.to_world(front * 1000, left * 1000, pan)
@@ -49,6 +49,7 @@ def main() -> None:
     ap.add_argument("--allow-motion", action="store_true")
     ap.add_argument("-n", type=int, default=3, help="試す回数")
     ap.add_argument("--search", nargs=3, type=float, default=(0.20, 0.06, 0.05), metavar=("X", "Y", "Z"))
+    ap.add_argument("--drop-here", action="store_true", help="いまの手先の (x, y) を、放す位置にする (皿の上へ、先に手で動かしておく)。--drop の z は使う")
     ap.add_argument("--drop", nargs=3, type=float, default=(0.203, -0.16, 0.02), metavar=("X", "Y", "Z"))
     args = ap.parse_args()
     if not args.allow_motion:
@@ -56,6 +57,10 @@ def main() -> None:
     connection.quiet_client_log()
     arm = arm_control.Arm(connection.connect(config.remote_ip()))
     g = wg.WristGrasp(arm)
+    if args.drop_here:
+        t = kin.pose_of(arm.measured())
+        args.drop = (t["x"], t["y"], args.drop[2])
+        print(f"放す位置 (いまの手先): x={t['x']:.3f} y={t['y']:.3f}")
     rec = g.rec = runlog.Recorder("pick_beans")
     print(f"記録: {rec.path}")
     ok_count, tried = 0, []
@@ -66,7 +71,8 @@ def main() -> None:
             with rec.phase("search"):
                 arm.set_gripper(arm.cfg.gripper_open)
                 sx, sy, sz = args.search
-                arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
+                with arm.travel():
+                    arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
                 q = arm.measured()
                 tip = kin.pose_of(q)
                 cands = candidates(g, tip, q["shoulder_pan"])
@@ -80,7 +86,7 @@ def main() -> None:
             tried.append((x, y))
             print(f"候補 {len(cands)} 粒。選んだ豆: 画素 ({b.x:.0f},{b.y:.0f}) 孤立度 {b.free:.1f} → x={x:.3f} y={y:.3f}")
             try:
-                with rec.phase("approach"):
+                with rec.phase("approach"), arm.travel():
                     arm.move_tip(x, y, APPROACH_Z, wg.PITCH, 0.0)
                 held = g.grasp()
             except (wg.GraspError, arm_control.ArmError, kin.IKError) as e:
@@ -97,7 +103,7 @@ def main() -> None:
             ox, oy = spots[ok_count % len(spots)]
             dx, dy, dz = args.drop[0] + ox, args.drop[1] + oy, args.drop[2]
             print(f"  ✅ 掴みました。右の皿 ({dx:.3f},{dy:.3f}) へ運びます")
-            with rec.phase("carry"):
+            with rec.phase("carry"), arm.travel():
                 g.goto(p["x"], p["y"], max(p["z"], 0.04), p["roll"])
                 try:
                     arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
@@ -108,7 +114,8 @@ def main() -> None:
             with rec.phase("release"):
                 arm.set_gripper(arm.cfg.gripper_open)
                 time.sleep(0.3)
-                arm.move_tip(dx, dy, 0.043, wg.PITCH, 0.0)
+                with arm.travel():
+                    arm.move_tip(dx, dy, 0.043, wg.PITCH, 0.0)
             ok_count += 1
             row = rec.end(True, n=n, bean_xy=[round(x, 4), round(y, 4)], free=round(b.free, 2), battery_v=arm.battery_v())
             print(f"  所要 {row['total_s']:.1f} 秒 {row['phases']}")

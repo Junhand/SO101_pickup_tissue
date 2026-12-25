@@ -112,6 +112,7 @@ def test_wrist_grasp() -> None:
     wg.AIM_FRONT_MM = wg.AIM_LEFT_MM = 0.0                 # 擬似画像には、実機の狙いのずれがない
     wg.GRIP_PX = tuple(geom.project((0.0, 0.0, -wg.CLOSE_ABOVE)))   # 擬似画像では、閉じる点 = 先端の真下
     g = wg.WristGrasp(arm, log=lambda *a: None, save_dir=tmp, geometry=geom)
+    arm.cfg.grasp_max, arm.cfg.stall_below = 100.0, 100.0   # 擬似の腕は、物があると 10 で止まる (実機は約 2.5〜3)
     assert g.grasp(), "合わせて掴む流れが完了しませんでした"
     end = kin.pose_of(arm.measured())
     assert end["z"] > center_z + 0.02, end      # 持ち上げた後

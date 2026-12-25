@@ -48,6 +48,11 @@ MAX_DRIFT_M = 0.05                    # 開始位置からの横方向のずれ�
 MAX_ITER = 14
 GAIN = 0.8                            # 補正量に掛ける係数 (位置決めと検出のぶれで、振動しないように)
 SETTLE_TOL_DEG, SETTLE_S = 0.3, 4.0   # 合わせ込みの間の、位置決めの許容 (既定の 0.8° は、手先で約 3.5mm) と待ち時間
+MIN_MOVE_S = 0.3        # 数 mm の微調整の最短時間 [s]
+GRIP_HOLD_S = 0.3       # グリッパーを動かした後の保持 [s]
+STALL_BELOW = 8.0        # 豆 (約 8mm) を挟むと、グリッパーの実測は 2.5〜3。これ未満で止まれば接触
+GRASP_MAX = 6.0
+CLOSE_RATE = 60.0       # グリッパーを閉じる速さ [値/s] (25 だと 2〜3 秒かかる)
 LIFT_M = 0.04
 # 点と点の合わせ込み (豆の中心の高さ)。先端と豆が同じ奥行きなので、画像の画素の差だけで合わせられる (カメラの傾きの計算が要らない)。
 # 開いたときの先端の画素は、左の爪 (固定) が (342, 147)、右の爪 (動く) が (374, 147)。閉じると右の爪が左の爪へ寄る。
@@ -94,11 +99,16 @@ class WristGrasp:
         self.geo = geometry or geo.Geometry.load()
         arm.cfg.settle_tol = min(arm.cfg.settle_tol, SETTLE_TOL_DEG)
         arm.cfg.settle_s = max(arm.cfg.settle_s, SETTLE_S)
+        arm.cfg.min_move_s = min(arm.cfg.min_move_s, MIN_MOVE_S)
+        arm.cfg.grip_hold_s = min(arm.cfg.grip_hold_s, GRIP_HOLD_S)
+        arm.cfg.close_rate = max(arm.cfg.close_rate, CLOSE_RATE)
+        arm.cfg.stall_below = min(arm.cfg.stall_below, STALL_BELOW)
+        arm.cfg.grasp_max = min(arm.cfg.grasp_max, GRASP_MAX)
         self.n_images = 0
         self.rec = runlog.Recorder(enabled=False)    # 呼び出し側が差し替えると、区間の時間と失敗理由を残す
 
     # ---- 計測
-    def capture(self, n: int = 3) -> np.ndarray:
+    def capture(self, n: int = 1) -> np.ndarray:
         color = None
         for _ in range(n):
             f = wrist.frame(self.arm.robot)
@@ -245,7 +255,8 @@ class WristGrasp:
         self.log(f"  閉じました: 実測 {grip['measured']} (空 {arm.cfg.gripper_empty_closed}) 挟んでいる={grip['holding']}")
         with self.rec.phase("lift"):
             self.goto(p["x"], p["y"], z_goal + LIFT_M, p["roll"])
-        holding = arm.measured()["gripper"] - arm.cfg.gripper_empty_closed > arm.cfg.grasp_margin
+        gv = arm.measured()["gripper"]
+        holding = arm.cfg.grasp_margin < gv - arm.cfg.gripper_empty_closed and gv < arm.cfg.grasp_max
         self.log(f"  持ち上げました: グリッパー {arm.measured()['gripper']:.1f} 挟んでいる={holding}")
         if not holding:
             self.rec.fail("empty_after_lift")
