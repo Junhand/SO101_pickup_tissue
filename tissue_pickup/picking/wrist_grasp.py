@@ -49,9 +49,16 @@ MAX_ITER = 14
 GAIN = 0.8                            # 補正量に掛ける係数 (位置決めと検出のぶれで、振動しないように)
 SETTLE_TOL_DEG, SETTLE_S = 0.3, 4.0   # 合わせ込みの間の、位置決めの許容 (既定の 0.8° は、手先で約 3.5mm) と待ち時間
 LIFT_M = 0.04
+# 点と点の合わせ込み (豆の中心の高さ)。先端と豆が同じ奥行きなので、画像の画素の差だけで合わせられる (カメラの傾きの計算が要らない)。
+# 開いたときの先端の画素は、左の爪 (固定) が (342, 147)、右の爪 (動く) が (374, 147)。閉じると右の爪が左の爪へ寄る。
+# 豆は、左の爪に接する位置 (爪の先端 + 豆の半径 約 10px) に置くと、右の爪が押し込まずに挟める。実機で調整する (config.json の wrist.grip_px)
+GRIP_PX = tuple(float(v) for v in config.WRIST.get("grip_px", (352.0, 147.0)))
+REFINE_ITER = 6
+LATERAL_LIFT_MM = 2.0                 # 左右のずれがこれを超えたら、持ち上げて直す (爪が豆を押さないため)
+REFINE_LIFT_M = 0.006                 # 左右を直すときの持ち上げ量 (先端が、豆の中心の約 5mm 上 = 豆の頂点のすぐ上)
 CLOSE_ABOVE = -0.001                  # 閉じるときの、先端の高さ。大豆の中心より上 [m] (負は下。手動の成功例は 1mm 下)
-# 画像では先端と大豆が合って見えても、実機では先端が手前 (ロボット側) に外れて、豆を弾いた。その分だけ前へ狙いをずらす [mm]。実機で調整する
-AIM_FRONT_MM = float(config.WRIST.get("aim_front_mm", 4.0))
+# 計算 (幾何) の狙いのずれ [mm]。最後は、画像の点と点で合わせるので、通常は 0
+AIM_FRONT_MM = float(config.WRIST.get("aim_front_mm", 0.0))
 AIM_LEFT_MM = float(config.WRIST.get("aim_left_mm", 0.0))
 
 
@@ -134,6 +141,37 @@ class WristGrasp:
     def goto(self, x: float, y: float, z: float, roll: float) -> None:
         self.arm.move_tip(x, y, max(z, self.arm.cfg.z_min), PITCH, roll)
 
+    def refine_at_level(self, z_goal: float) -> bool:
+        """豆の中心の高さで、画像の「閉じる点」と豆の中心を合わせる。前後は、その高さのまま (爪が豆の両脇を滑る)。左右は、持ち上げて直す。"""
+        s_px = float(np.hypot(*(self.geo.project((0.001, 0.0, 0.0)) - self.geo.project((0.0, 0.0, 0.0)))))   # 先端の高さでの 画素/mm
+        for k in range(1, REFINE_ITER + 1):
+            color = self.capture()
+            b = beans.local_bean(color, GRIP_PX, radius=35.0, diam_px=s_px * BEAN_MM * 0.8)
+            if b is None:
+                self.log("  豆の高さで、豆を見失いました")
+                return False
+            front, left = -(b.y - GRIP_PX[1]) / s_px, -(b.x - GRIP_PX[0]) / s_px
+            err = float(np.hypot(front, left))
+            self.log(f"  [点合わせ {k}] 豆 ({b.x:.0f},{b.y:.0f})px → 閉じる点 ({GRIP_PX[0]:.0f},{GRIP_PX[1]:.0f}): 前後 {front:+.1f} 左右 {left:+.1f} mm")
+            self.n_images += 1
+            vis = beans.draw(color, [b], b)
+            cv2.drawMarker(vis, (round(GRIP_PX[0]), round(GRIP_PX[1])), (255, 0, 0), cv2.MARKER_CROSS, 14, 2)
+            cv2.imwrite(str(self.save_dir / f"grasp_{self.n_images:02d}.png"), vis)
+            if err <= TOL_NEAR_MM:
+                return True
+            q, p = self.arm.measured(), self.tip()
+            step = min(1.0, STEP_NEAR_MM / err)
+            dx, dy = to_world(front * step, left * step, q["shoulder_pan"])
+            if abs(left) > LATERAL_LIFT_MM:
+                up = z_goal + REFINE_LIFT_M
+                self.goto(p["x"], p["y"], up, p["roll"])
+                self.goto(p["x"] + dx / 1000, p["y"] + dy / 1000, up, p["roll"])
+                self.goto(p["x"] + dx / 1000, p["y"] + dy / 1000, z_goal, p["roll"])
+            else:
+                self.goto(p["x"] + dx / 1000, p["y"] + dy / 1000, z_goal, p["roll"])
+        self.log("  点合わせが収束しませんでした")
+        return False
+
     # ---- 掴む
     def grasp(self, close: bool = True) -> bool:
         arm = self.arm
@@ -173,12 +211,15 @@ class WristGrasp:
             self.log("  最後の確認で、位置が合っていません")
             return False
         p = self.tip()
-        z_goal = bean_center_z() + CLOSE_ABOVE    
+        z_goal = bean_center_z() + CLOSE_ABOVE
         if z_goal < arm.cfg.z_min:
             self.log(f"  大豆の高さまで下ろすと下限 (z={arm.cfg.z_min}) を割ります。中止します")
             return False
         self.log(f"  大豆の中心の高さまで {a.gap * 100:.1f}cm 下ろして閉じます")
         self.goto(p["x"], p["y"], z_goal, p["roll"])
+        if not self.refine_at_level(z_goal):
+            return False
+        p = self.tip()
         if not close:
             self.log("  --no-close: 大豆の高さで、開いたまま止めます")
             return True
