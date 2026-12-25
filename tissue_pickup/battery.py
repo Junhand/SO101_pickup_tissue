@@ -40,3 +40,19 @@ def cached(max_age_s: float = 5.0) -> float | None:
     if now - _cache["t"] >= max_age_s:
         _cache["t"], _cache["v"] = now, read()
     return _cache["v"]
+
+
+def servo_status(timeout_ms: int = 1000) -> dict | None:
+    """Pi のホストが配信する全情報 (電圧、温度、負荷、電流)。読めなければ None。load/current は約 10Hz、単位はサーボの生の値。"""
+    import zmq
+
+    sock = zmq.Context.instance().socket(zmq.REQ)
+    sock.setsockopt(zmq.LINGER, 0)
+    try:
+        sock.connect(config.sensor_addr("battery"))
+        sock.send(b"get")
+        if not sock.poll(timeout_ms):
+            return None
+        return json.loads(sock.recv())
+    finally:
+        sock.close()
