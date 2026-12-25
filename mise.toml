@@ -60,7 +60,7 @@ run = "bash pi/install_udev.sh"
 
 [tasks."pi:host"]
 description = "Pi: lekiwi_host (腕と台車のモーター) を起動。PORT=/dev/ttyACM0"
-run = "pixi run --manifest-path pi/pixi.toml python -m lerobot.robots.lekiwi.lekiwi_host --robot.id=${ROBOT_ID:-my_follower_kiwi} --robot.port=${PORT:-/dev/ttyACM0} --robot.cameras='{}' --host.connection_time_s=86400"
+run = "pixi run --manifest-path pi/pixi.toml python pi/lekiwi_host.py --robot.id=${ROBOT_ID:-my_follower_kiwi} --robot.port=${PORT:-/dev/ttyACM0} --robot.cameras='{}' --host.connection_time_s=86400"
 
 [tasks."pi:sensors"]
 description = "Pi: D435 / Gemini / LiDAR の配信を起動 (SENSORS=\"d435 lidar\" で一部だけ。LIDAR_PORT, BIND)"

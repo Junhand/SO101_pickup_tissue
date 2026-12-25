@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tissue_pickup import config
+from tissue_pickup import battery, config
 from tissue_pickup.robot import kinematics as kin
 
 ALL_JOINTS = (*kin.ARM_JOINTS, "gripper")
@@ -59,6 +59,9 @@ class ArmConfig:
     lift_clearance: float = 0.06       # drop_to_box の開始に必要な床からの持ち上げ量 [m]
     drop_start_t: float = 0.0          # 録画のこの時刻 [秒] 以降だけを再生する
     replay_speed: float = 1.0     # 録画動作の再生速度の倍率
+    battery_check: bool = True         # バッテリー電圧を監視する (Pi の pi/lekiwi_host.py が必要。読めなければ警告だけ)
+    battery_warn_v: float = 11.0       # これ以下で警告 [V]
+    battery_stop_v: float = 10.5       # これ以下で動作を打ち切る [V] (3 セルのリチウム電池の放電終止に近い)
     stop_file: str = str(config.STOP_FILE)  # このファイルがある間は緊急停止 (scripts/estop.py)
     motion_path: str = str(config.DROP_MOTION)
 
@@ -88,6 +91,7 @@ class Arm:
         self.integ = np.zeros(len(kin.ARM_JOINTS))
         self.plan: np.ndarray | None = None     # 最後に目標にした関節角
         self.grip_cmd: float | None = None
+        self._warned_battery = False
         self.grasp: dict | None = None          # 直近の把持 {"contact": 値, "hold": 指令}
 
     # ------------------------------------------------------------ 状態と通信
@@ -102,9 +106,25 @@ class Arm:
         q = self.measured()
         return {"joints": {k: round(v, 1) for k, v in q.items()},
                 "tip": {k: round(v, 3 if k in "xyz" else 1) for k, v in kin.pose_of(q).items()},
-                "gripper": round(q["gripper"], 1), "z_min": self.cfg.z_min}
+                "gripper": round(q["gripper"], 1), "z_min": self.cfg.z_min,
+                "battery_v": self.battery_v()}
 
-    def _send(self, arm_cmd: np.ndarray, grip: float) -> None:
+    def battery_v(self) -> float | None:
+        return battery.cached() if self.cfg.battery_check else None
+
+    def _check_battery(self) -> None:
+        v = self.battery_v()
+        if v is None:
+            return
+        if v <= self.cfg.battery_stop_v:
+            raise ArmError(f"バッテリー電圧が低下しています ({v:.1f}V ≤ {self.cfg.battery_stop_v}V)。充電してください")
+        if v <= self.cfg.battery_warn_v and not self._warned_battery:
+            self._warned_battery = True
+            print(f"⚠️ バッテリー電圧が低めです ({v:.1f}V)。{self.cfg.battery_stop_v}V で動作を止めます", flush=True)
+
+    def _send(self, arm_cmd: np.ndarray, grip: float, check_battery: bool = True) -> None:
+        if check_battery:
+            self._check_battery()
         if Path(self.cfg.stop_file).exists():
             # 実測姿勢で止めて (グリッパーの指令は保持)、動作を打ち切る
             q = self.measured()
@@ -136,7 +156,7 @@ class Arm:
         q = self.measured()
         self.plan, self.integ = self._vec(q), np.zeros(len(kin.ARM_JOINTS))
         self.grip_cmd = q["gripper"] if self.grip_cmd is None else self.grip_cmd
-        self._send(self.plan, self.grip_cmd)
+        self._send(self.plan, self.grip_cmd, check_battery=False)
         return self.state()
 
     # ------------------------------------------------------------ 検査

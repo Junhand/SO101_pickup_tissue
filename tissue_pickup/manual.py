@@ -65,7 +65,8 @@ def fmt_state(s: dict) -> str:
     joints = "  ".join(f"{k.replace('shoulder_', '').replace('_flex', '').replace('_roll', 'R')}={v}"
                        for k, v in s["joints"].items())
     return (f"手先 x={t['x']:.3f} y={t['y']:.3f} z={t['z']:.3f} pitch={t['pitch']:.0f} roll={t['roll']:.0f}"
-            f"  (下限 z={s['z_min']})\n関節 {joints}")
+            f"  (下限 z={s['z_min']})\n関節 {joints}\n"
+            f"バッテリー {'%.1fV' % s['battery_v'] if s.get('battery_v') else '不明 (Pi の mise run pi:host を更新)'}")
 
 
 def show(result: dict) -> None:

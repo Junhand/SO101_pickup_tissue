@@ -50,7 +50,7 @@ def sensor_host(override: str | None = None) -> str:
 
 def sensor_addr(name: str) -> str:
     """Pi の pi/sensor_server.py への接続先。name: "d435" | "gemini" | "lidar"。"""
-    ports = {"d435": 5600, "gemini": 5601, "lidar": 5602}
+    ports = {"d435": 5600, "gemini": 5601, "lidar": 5602, "battery": 5603}
     port = int(load().get("sensors", {}).get(f"{name}_port", ports[name]))
     return f"tcp://{sensor_host()}:{port}"
 

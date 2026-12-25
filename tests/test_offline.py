@@ -77,6 +77,7 @@ def test_wrist_grasp() -> None:
 
     tmp = Path(tempfile.mkdtemp())
     cfg = arm_control.ArmConfig()
+    cfg.battery_check = False
     cfg.stop_file = str(tmp / "STOP")
     robot, clock = FakeRobot(cfg.rest), [0.0]
     arm = arm_control.Arm(robot, cfg, clock=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + max(s, 1e-3)))
@@ -117,6 +118,7 @@ def main() -> None:
     test_wrist_grasp()
     tmp = Path(tempfile.mkdtemp())
     cfg = arm_control.ArmConfig()
+    cfg.battery_check = False
     cfg.stop_file = str(tmp / "STOP")
     lifted = kin.ik(0.22, 0.0, runner.HOVER_Z, runner.PITCH, 0.0)
     motion = [{"t": i / 30, "joints": {**{f"{j}.pos": lifted[j] + (cfg.rest[j] - lifted[j]) * i / 90
