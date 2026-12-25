@@ -585,6 +585,23 @@ mise run calibrate-wrist -- --allow-motion --pixel U V
 - 先端 (ピンセットの先) は、腕の URDF の先端座標より 5.6cm 下です。`floor_z` は、ピンセットの先が床に着く手先の z です (今回の実測 −0.041)。
 - 成功率: 連続の試験で、4 粒中 3 粒 (別の 1 回は、3 粒中 1 粒)。失敗は、掴む前の中止と、点合わせの収束失敗でした。
 
+### 学習用の記録 (`--record`)
+
+`mise run pick-beans -- --allow-motion -n 6 --record` で、1 粒 (1 エピソード) ごとに、学習用のデータを `output/episodes/<名前>/` に残します。成功も失敗も残します。
+
+| ファイル | 中身 | 頻度 (実測) |
+|---|---|---|
+| `gemini/`, `d435/` | 手首・前面カメラの全フレーム (JPEG) と、`index.csv` (連番と撮影時刻) | 約 30fps |
+| `state.jsonl` | 関節の位置、サーボの負荷と電流 | 約 30Hz |
+| `actions.jsonl` | Mac が出した関節とグリッパーの指令 | 約 24Hz |
+| `events.jsonl` | 区間 (approach, grasp_total, descend, refine, close, lift, carry, release) の開始・終了 | |
+| `meta.json` | 成功か、失敗の理由、豆の位置、Pi 側の枚数 | |
+
+- 画像と状態は Pi が保存し、終わると Mac へコピーして、Pi の分を消します (バックグラウンド)。時刻は、Mac と Pi の NTP が合っている前提です。
+- **30fps には、Pi のセンサー配信を、カラーのみ・30fps で起動する必要があります**: `SENSOR_FPS=30 GEMINI_DEPTH=0 D435_DEPTH=0 mise run pi:sensors`。環境変数なしの既定は、15fps・深度あり (D435 の深度を使う用途向け) です。
+- 大きさは、30 秒のエピソードで約 80MB (2 台のカメラ、JPEG 品質 90) です。1,000 エピソードで約 80GB。
+- Pi 側に更新を反映したあと、`pi:host` と `pi:sensors` を起動し直してください (腕を `rest` で畳んでから)。
+
 ### 設定 (`config.json`)
 
 | 項目 | 内容 |
