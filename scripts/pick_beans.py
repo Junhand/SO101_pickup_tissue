@@ -1,0 +1,113 @@
+#!/usr/bin/env python
+"""
+pick_beans.py — 手首カメラだけで、左の皿の孤立した大豆を 1 粒ずつ掴み、右の皿へ運んで放すのを、指定回数だけ繰り返す。
+
+    mise run pick-beans -- --allow-motion -n 4
+
+探す姿勢 (--search X Y Z) から、画像で孤立した大豆を選び、幾何で真上へ動かし、掴む (tissue_pickup/picking/wrist_grasp.py)。
+掴めたら、右の皿の上 (--drop X Y Z、ずらしながら) で放す。掴めなければ、その豆は諦めて次へ。
+"""
+
+import argparse
+import math
+import time
+
+import cv2
+import numpy as np
+
+from tissue_pickup import config
+from tissue_pickup.picking import wrist_grasp as wg
+from tissue_pickup.robot import arm as arm_control
+from tissue_pickup.robot import connection
+from tissue_pickup.robot import kinematics as kin
+from tissue_pickup.vision import beans
+
+FREE_MIN = 1.8          # 孤立度 (直径の何倍) の下限
+APPROACH_Z = 0.041      # 掴み始めの手先の高さ (豆の中心の約 7cm 上)
+
+
+def candidates(g: wg.WristGrasp, tip: dict, pan: float):
+    color = g.capture()
+    dz = wg.bean_center_z() - tip["z"]
+    s = float(np.hypot(*(g.geo.project((0.0, -0.001, dz)) - g.geo.project((0.0, 0.0, dz)))))
+    ax, ay = g.geo.project((0.0, 0.0, dz))
+    out = []
+    for b in beans.all_beans(color, diam_px=s * wg.BEAN_MM * 0.8):
+        if b.free < FREE_MIN or not (0.35 * wg.BEAN_MM * s <= b.diameter_px <= 1.3 * wg.BEAN_MM * s):
+            continue
+        if b.y > 190 or b.x < 20 or b.x > 620:
+            continue
+        front, left = g.geo.locate(b.x, b.y, dz)
+        dx, dy = wg.to_world(front * 1000, left * 1000, pan)
+        out.append((math.hypot(b.x - ax, b.y - ay), b, tip["x"] + dx / 1000, tip["y"] + dy / 1000))
+    cv2.imwrite(str(config.output_dir() / "pick_search.png"), beans.draw(color, [c[1] for c in out], None))
+    return sorted(out, key=lambda c: c[0])
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--allow-motion", action="store_true")
+    ap.add_argument("-n", type=int, default=3, help="試す回数")
+    ap.add_argument("--search", nargs=3, type=float, default=(0.20, 0.06, 0.05), metavar=("X", "Y", "Z"))
+    ap.add_argument("--drop", nargs=3, type=float, default=(0.203, -0.16, 0.02), metavar=("X", "Y", "Z"))
+    args = ap.parse_args()
+    if not args.allow_motion:
+        ap.error("--allow-motion を付けてください (腕が動きます)")
+    connection.quiet_client_log()
+    arm = arm_control.Arm(connection.connect(config.remote_ip()))
+    g = wg.WristGrasp(arm)
+    ok_count, tried = 0, []
+    spots = [(0.0, 0.0), (-0.03, 0.0), (0.0, 0.03), (-0.03, 0.03), (-0.015, 0.015), (0.0, 0.05), (-0.03, 0.05), (-0.05, 0.02)]   # 前 (+x) と右 (-y) は届かない
+    try:
+        for n in range(1, args.n + 1):
+            print(f"\n=== {n}/{args.n} 粒目 ===")
+            arm.set_gripper(arm.cfg.gripper_open)
+            sx, sy, sz = args.search
+            arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
+            q = arm.measured()
+            tip = kin.pose_of(q)
+            cands = candidates(g, tip, q["shoulder_pan"])
+            cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
+            if not cands:
+                print("孤立した大豆が見つかりません。終了します")
+                break
+            _, b, x, y = cands[0]
+            tried.append((x, y))
+            print(f"候補 {len(cands)} 粒。選んだ豆: 画素 ({b.x:.0f},{b.y:.0f}) 孤立度 {b.free:.1f} → x={x:.3f} y={y:.3f}")
+            try:
+                arm.move_tip(x, y, APPROACH_Z, wg.PITCH, 0.0)
+                held = g.grasp()
+            except (wg.GraspError, arm_control.ArmError, kin.IKError) as e:
+                print(f"  ■ {e}")
+                held = False
+            p = g.tip()
+            if not held:
+                print("  ❌ 掴めませんでした。次へ")
+                arm.set_gripper(arm.cfg.gripper_open)
+                g.goto(p["x"], p["y"], max(p["z"], 0.03), p["roll"])
+                continue
+            ox, oy = spots[ok_count % len(spots)]
+            dx, dy, dz = args.drop[0] + ox, args.drop[1] + oy, args.drop[2]
+            print(f"  ✅ 掴みました。右の皿 ({dx:.3f},{dy:.3f}) へ運びます")
+            g.goto(p["x"], p["y"], max(p["z"], 0.04), p["roll"])
+            try:
+                arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
+            except kin.IKError:                     # 届かなければ、基準の位置へ
+                dx, dy = args.drop[0], args.drop[1]
+                arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
+            arm.move_tip(dx, dy, dz, wg.PITCH, 0.0)
+            arm.set_gripper(arm.cfg.gripper_open)
+            time.sleep(0.3)
+            arm.move_tip(dx, dy, 0.043, wg.PITCH, 0.0)
+            ok_count += 1
+            print(f"  放しました (ここまで成功 {ok_count} / 試行 {n})")
+    except KeyboardInterrupt:
+        print("\n⏹ 停止します")
+        arm.stop()
+    except (wg.GraspError, arm_control.ArmError, kin.IKError) as e:
+        print(f"■ {e}")
+    print(f"\n結果: {ok_count} / {len(tried)} 粒を、右の皿へ運びました")
+
+
+if __name__ == "__main__":
+    main()

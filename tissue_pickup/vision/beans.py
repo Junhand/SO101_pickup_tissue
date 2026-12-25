@@ -78,6 +78,27 @@ def local_bean(image: np.ndarray, near: tuple[float, float], radius: float = 60.
     return Bean(float(cx.mean()), float(cy.mean()), max(2.0 * r, eq), free)
 
 
+def all_beans(image: np.ndarray, diam_px: float = DIAM_PX) -> list[Bean]:
+    """画像の中の大豆を全部。free は、いちばん近い別の大豆までの距離 (直径の何倍か)。大きいほど孤立している。"""
+    bean, inside = masks(image)
+    m = (bean & inside).astype(np.uint8)
+    m[GRIPPER_TOP_Y:] = 0
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    dist = cv2.GaussianBlur(cv2.distanceTransform(m, cv2.DIST_L2, 5), (0, 0), 1.2)
+    k = int(0.8 * diam_px / 2) | 1
+    peaks = ((dist >= cv2.dilate(dist, np.ones((k, k), np.uint8))) & (dist > 0.30 * diam_px / 2)).astype(np.uint8)
+    n, _, _, cent = cv2.connectedComponentsWithStats(peaks)    # 平らな頂上は、1 つにまとめる
+    pts = cent[1:]
+    out = []
+    for i, (x, y) in enumerate(pts):
+        others = np.hypot(pts[:, 0] - x, pts[:, 1] - y)
+        others = np.delete(others, i)
+        r = float(dist[int(round(y)), int(round(x))])
+        out.append(Bean(float(x), float(y), 2 * r, float(others.min() / diam_px) if others.size else 9.9))
+    return out
+
+
 def draw(image: np.ndarray, beans: list[Bean], target: Bean | None = None) -> np.ndarray:
     vis = image.copy()
     for b in beans:

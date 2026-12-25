@@ -29,6 +29,10 @@ run = "pixi run python scripts/estop.py"
 description = "Mac: 大豆を掴んで箱に入れる (例: mise run pick -- --allow-motion --auto --watch --count 10)"
 run = "pixi run python scripts/pick.py"
 
+[tasks.pick-beans]
+description = "Mac: 左の皿の孤立した大豆を 1 粒ずつ掴み、右の皿へ運ぶ (例: mise run pick-beans -- --allow-motion -n 4)"
+run = "pixi run python scripts/pick_beans.py"
+
 [tasks.grasp]
 description = "Mac: 手首カメラだけで、皿の上の大豆を 1 粒掴む (例: mise run grasp -- --allow-motion --drop 0.225 -0.14 0.03)"
 run = "pixi run python scripts/grasp.py"
