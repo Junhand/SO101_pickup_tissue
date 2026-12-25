@@ -220,6 +220,10 @@ cd ~/SO101_pickup_tissue
 PORT=/dev/ttyACM0 mise run pi:host
 ```
 
+このホストは、バッテリー電圧 (サーボの `Present_Voltage`) も、ポート 5603 で配信します。Mac の `state` に表示され、11.0V 以下で警告、10.5V 以下で動作を打ち切ります (`config.json` の `arm.battery_warn_v` / `arm.battery_stop_v`)。
+
+> ⚠️ **ホストを止める (Ctrl+C) と、腕のトルクが切れて、腕が自重で下がります。** 止める前に、`manual` の `rest` で腕を畳んでください。起動し直したホストは、下がった姿勢でトルクを入れ直すので、動かす前に `state` で姿勢を確認し、`ready` で戻します。ホストとセンサー配信は別のターミナルで動かします。Ctrl+C は、止めたい側だけに押してください。
+
 ### 手順 4. センサーの配信 (Pi)
 
 D435 (前面)・Gemini 305 (アーム)・LiDAR (上部) は、すべて Pi に USB で接続し、Pi から Mac へ配信します (ターミナル 2、Pi)。
