@@ -16,7 +16,7 @@ import numpy as np
 BEAN_MM = 8.0
 GRIPPER_TOP_Y = 222     # これより下は、グリッパー本体 (手首カメラに固定) が写る
 HUE = (0, 42)           # OpenCV の色相 (0〜180)。大豆は約 17〜22 (橙)、白い皿は約 96 (青みの白)。皿の上では色相が最も強い手がかり
-SAT_MIN = 18            # 艶で白く飛んだ部分は拾わない (後で、穴埋めでつなぐ)
+SAT_MIN = 56            # 艶で白く飛んだ部分は拾わない (後で、穴埋めでつなぐ)
 VAL_MIN = 100
 DIAM_PX = 24.0          # 大豆 1 粒の直径の目安 [画素] (先端の高さ 1〜2cm で約 22〜28)
 
@@ -34,7 +34,7 @@ def masks(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     bean = ((h >= HUE[0]) & (h <= HUE[1]) & (s >= SAT_MIN) & (v >= VAL_MIN)).astype(np.uint8)
-    white = ((s < 45) & (v > 200)).astype(np.uint8)
+    white = ((s < 75) & (v > 120)).astype(np.uint8)   # 影になった皿 (S 約 50, V 約 150) も含める。床は S 130 以上
     white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
     # 皿の内側 = 大きな白い領域を、凸包で埋めたもの (中の大豆も含む)。周りの床は、白に囲まれないので入らない
     contours, _ = cv2.findContours(white, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
