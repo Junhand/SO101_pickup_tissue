@@ -213,12 +213,19 @@ def serve(sock, header, grab) -> int:
             print("データが停止しました。取得プロセスを作り直します", flush=True)
             return 3
         while sock.poll(0 if data is not None else 20):
-            sock.recv()  # 内容は見ない (要求 = 最新データ)
+            req = sock.recv()  # b"get" = 全部 / b"jpeg" = カラーだけを JPEG で (約 1/30 の大きさ。Wi-Fi で速い)
             if latest is None:
                 sock.send_multipart([json.dumps({"ok": False, "error": "no data yet"}).encode()])
             else:
                 s, t, arrays = latest
-                sock.send_multipart(pack(header | {"seq": s, "time": t}, arrays))
+                if req == b"jpeg" and "color" in arrays:
+                    import cv2
+
+                    ok, buf = cv2.imencode(".jpg", arrays["color"], [cv2.IMWRITE_JPEG_QUALITY, 92])
+                    head = header | {"seq": s, "time": t, "streams": [{"name": "color", "encoding": "jpeg"}]}
+                    sock.send_multipart([json.dumps(head).encode(), buf.tobytes()])
+                else:
+                    sock.send_multipart(pack(header | {"seq": s, "time": t}, arrays))
 
 
 def supervise(argv: list[str]) -> None:

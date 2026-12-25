@@ -10,10 +10,11 @@ import numpy as np
 from tissue_pickup import sensors
 
 
-def frame(robot=None) -> dict | None:
-    """{"color": BGR, "depth": [m] または None, "source": "gemini"|"lekiwi"}。どちらも無ければ None。"""
+def frame(robot=None, depth: bool = False) -> dict | None:
+    """{"color": BGR, "depth": [m] または None, "source": "gemini"|"lekiwi"}。どちらも無ければ None。
+    depth=False (既定) は、カラーだけを JPEG で受け取る (速い)。深度が要るときだけ True。"""
     try:
-        f = sensors.fetch("gemini", timeout_ms=1500)
+        f = sensors.fetch("gemini", timeout_ms=1500, jpeg=not depth)
         depth = None
         if "depth" in f and f.get("depth_scale"):
             depth = f["depth"].astype(np.float32) * f["depth_scale"]
