@@ -45,8 +45,14 @@ NEAR_GAP = 0.016
 HOVER_GAP = 0.010                     # 最後に合わせるときの、先端の大豆の中心からの高さ [m]
 STEP_FAR_MM, STEP_NEAR_MM = 15.0, 6.0  # 1 回に動かす上限
 MAX_DRIFT_M = 0.05                    # 開始位置からの横方向のずれの上限
-MAX_ITER = 10
+MAX_ITER = 14
+GAIN = 0.8                            # 補正量に掛ける係数 (位置決めと検出のぶれで、振動しないように)
+SETTLE_TOL_DEG, SETTLE_S = 0.3, 4.0   # 合わせ込みの間の、位置決めの許容 (既定の 0.8° は、手先で約 3.5mm) と待ち時間
 LIFT_M = 0.04
+CLOSE_ABOVE = -0.001                  # 閉じるときの、先端の高さ。大豆の中心より上 [m] (負は下。手動の成功例は 1mm 下)
+# 画像では先端と大豆が合って見えても、実機では先端が手前 (ロボット側) に外れて、豆を弾いた。その分だけ前へ狙いをずらす [mm]。実機で調整する
+AIM_FRONT_MM = float(config.WRIST.get("aim_front_mm", 4.0))
+AIM_LEFT_MM = float(config.WRIST.get("aim_left_mm", 0.0))
 
 
 class GraspError(RuntimeError):
@@ -78,6 +84,8 @@ class WristGrasp:
         self.arm, self.log = arm, log
         self.save_dir = save_dir or config.output_dir()
         self.geo = geometry or geo.Geometry.load()
+        arm.cfg.settle_tol = min(arm.cfg.settle_tol, SETTLE_TOL_DEG)
+        arm.cfg.settle_s = max(arm.cfg.settle_s, SETTLE_S)
         self.n_images = 0
 
     # ---- 計測
@@ -108,7 +116,7 @@ class WristGrasp:
             self.log(f"  検出した塊の大きさ {bean.diameter_px:.0f}px が、大豆の見込み (約 {0.75 * BEAN_MM * s:.0f}px) と違います")
             return None
         front, left = self.geo.locate(bean.x, bean.y, dz)
-        dx, dy = to_world(front * 1000, left * 1000, q["shoulder_pan"])
+        dx, dy = to_world(front * 1000 + AIM_FRONT_MM, left * 1000 + AIM_LEFT_MM, q["shoulder_pan"])
         a = Analysis(bean, gap, dx, dy, color, (ax, ay))
         self._save(a)
         return a
@@ -127,7 +135,7 @@ class WristGrasp:
         self.arm.move_tip(x, y, max(z, self.arm.cfg.z_min), PITCH, roll)
 
     # ---- 掴む
-    def grasp(self) -> bool:
+    def grasp(self, close: bool = True) -> bool:
         arm = self.arm
         start = self.tip()
         arm.set_gripper(arm.cfg.gripper_open)
@@ -143,7 +151,7 @@ class WristGrasp:
                      f"修正 前後 {a.dx_mm:+.1f} 左右 {a.dy_mm:+.1f} mm (許容 {tol}mm)")
             if a.error_mm > tol:
                 step_max = STEP_NEAR_MM if near else STEP_FAR_MM
-                k = min(1.0, step_max / a.error_mm)
+                k = min(GAIN, step_max / a.error_mm)
                 nx, ny = p["x"] + a.dx_mm * k / 1000, p["y"] + a.dy_mm * k / 1000
                 if np.hypot(nx - start["x"], ny - start["y"]) > MAX_DRIFT_M:
                     self.log("  開始位置から大きく離れるので、中止します")
@@ -165,12 +173,15 @@ class WristGrasp:
             self.log("  最後の確認で、位置が合っていません")
             return False
         p = self.tip()
-        z_goal = bean_center_z() - 0.001          # 今日の手動の成功例と同じ: 大豆の中心の 1mm 下
+        z_goal = bean_center_z() + CLOSE_ABOVE    
         if z_goal < arm.cfg.z_min:
             self.log(f"  大豆の高さまで下ろすと下限 (z={arm.cfg.z_min}) を割ります。中止します")
             return False
         self.log(f"  大豆の中心の高さまで {a.gap * 100:.1f}cm 下ろして閉じます")
         self.goto(p["x"], p["y"], z_goal, p["roll"])
+        if not close:
+            self.log("  --no-close: 大豆の高さで、開いたまま止めます")
+            return True
         grip = arm.set_gripper(arm.cfg.gripper_closed)
         self.log(f"  閉じました: 実測 {grip['measured']} (空 {arm.cfg.gripper_empty_closed}) 挟んでいる={grip['holding']}")
         self.goto(p["x"], p["y"], z_goal + LIFT_M, p["roll"])
@@ -183,6 +194,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="手首カメラだけで、皿の上の大豆を 1 粒掴む")
     ap.add_argument("--remote-ip")
     ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (必須)")
+    ap.add_argument("--no-close", action="store_true", help="大豆の高さまで下ろして、閉じずに止める (位置の確認用)")
     ap.add_argument("--drop", nargs=3, type=float, metavar=("X", "Y", "Z"), help="掴んだあと、この手先の位置 [m] へ運んで放す")
     args = ap.parse_args()
     if not args.allow_motion:
@@ -191,7 +203,7 @@ def main() -> None:
     arm = arm_control.Arm(connection.connect(config.remote_ip(args.remote_ip)))
     g = WristGrasp(arm)
     try:
-        ok = g.grasp()
+        ok = g.grasp(close=not args.no_close)
         print("✅ 掴めました" if ok else "❌ 掴めませんでした")
         if ok and args.drop:
             x, y, z = args.drop
