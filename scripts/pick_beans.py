@@ -22,7 +22,7 @@ from tissue_pickup.robot import connection
 from tissue_pickup.robot import kinematics as kin
 from tissue_pickup.vision import beans
 
-FREE_MIN = 1.8          # 孤立度 (直径の何倍) の下限
+FREE_MIN = 3.0          # 孤立度 (直径の何倍) の下限
 APPROACH_Z = 0.041      # 掴み始めの手先の高さ (豆の中心の約 7cm 上)
 
 
