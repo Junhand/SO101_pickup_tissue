@@ -320,7 +320,7 @@ class Arm:
         return self.move_joints_to(self._vec(self.cfg.rest), "go_rest", via)
 
     @contextmanager
-    def travel(self, tip_speed: float = 0.25, joint_speed: float = 100.0, settle_tol: float = 1.5, settle_s: float = 1.5):
+    def travel(self, tip_speed: float = 0.20, joint_speed: float = 60.0, settle_tol: float = 1.5, settle_s: float = 1.5):
         """精度が要らない移動 (探す、運ぶ、放す) を、速く行う。抜けると、元の設定に戻す。"""
         c = self.cfg
         keep = (c.tip_speed, c.joint_speed, c.settle_tol, c.settle_s)

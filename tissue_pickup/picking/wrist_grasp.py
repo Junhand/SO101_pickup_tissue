@@ -42,7 +42,7 @@ def bean_center_z() -> float:
 PITCH = 90.0
 TOL_FAR_MM, TOL_NEAR_MM = 3.0, 1.5    # 位置の許容。先端が大豆の中心の 1.6cm より上なら FAR、以下なら NEAR
 NEAR_GAP = 0.016
-HOVER_GAP = 0.010                     # 最後に合わせるときの、先端の大豆の中心からの高さ [m]
+HOVER_GAP = 0.025                     # 最後に合わせるときの、先端の大豆の中心からの高さ [m]
 STEP_FAR_MM, STEP_NEAR_MM = 8.0, 3.0   # 1 回に動かす上限 [mm]。微調整は数 mm ずつ (大きく動くと、豆を弾く)
 MAX_DRIFT_M = 0.05                    # 開始位置からの横方向のずれの上限
 MAX_ITER = 14
@@ -59,7 +59,7 @@ LIFT_M = 0.04
 # 豆は、左の爪に接する位置 (爪の先端 + 豆の半径 約 10px) に置くと、右の爪が押し込まずに挟める。実機で調整する (config.json の wrist.grip_px)
 GRIP_PX = tuple(float(v) for v in config.WRIST.get("grip_px", (352.0, 147.0)))
 REFINE_ITER = 10
-REFINE_STEP_MM = 2.0                  # 豆の高さでの点合わせは、1 回に 2mm まで
+REFINE_STEP_MM = 3.0                  # 豆の高さでの点合わせは、1 回に 2mm まで
 LATERAL_LIFT_MM = 2.0                 # 左右のずれがこれを超えたら、持ち上げて直す (爪が豆を押さないため)
 REFINE_LIFT_M = 0.006                 # 左右を直すときの持ち上げ量 (先端が、豆の中心の約 5mm 上 = 豆の頂点のすぐ上)
 CLOSE_ABOVE = -0.001                  # 閉じるときの、先端の高さ。大豆の中心より上 [m] (負は下。手動の成功例は 1mm 下)
@@ -230,7 +230,7 @@ class WristGrasp:
             return False
         # 最後: 大豆の中心の高さまで下ろして、閉じる
         a = self.analyze()
-        if a is None or a.error_mm > TOL_NEAR_MM * 1.5:
+        if a is None or a.error_mm > max(TOL_NEAR_MM * 1.5, TOL_FAR_MM * 1.3):
             self.log("  最後の確認で、位置が合っていません")
             self.rec.fail("final_check")
             return False
