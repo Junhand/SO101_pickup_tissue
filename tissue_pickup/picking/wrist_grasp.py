@@ -48,6 +48,8 @@ MAX_DRIFT_M = 0.05                    # 開始位置からの横方向のずれ�
 MAX_ITER = 14
 GAIN = 0.8                            # 補正量に掛ける係数 (位置決めと検出のぶれで、振動しないように)
 SETTLE_TOL_DEG, SETTLE_S = 0.3, 4.0   # 合わせ込みの間の、位置決めの許容 (既定の 0.8° は、手先で約 3.5mm) と待ち時間
+DESCENT_LEFT_RATIO = 0.10    # 左右は、先端が左へ約 2.5mm ずれる (下ろす量 2.5cm のとき)。先に右へ寄せる
+DESCENT_FRONT_RATIO = 0.27   # 下ろした量に対する、先端の前へのずれ
 MIN_MOVE_S = 0.3        # 数 mm の微調整の最短時間 [s]
 GRIP_HOLD_S = 0.3       # グリッパーを動かした後の保持 [s]
 STALL_BELOW = 8.0        # 豆 (約 8mm) を挟むと、グリッパーの実測は 2.5〜3。これ未満で止まれば接触
@@ -242,7 +244,10 @@ class WristGrasp:
             return False
         self.log(f"  大豆の中心の高さまで {a.gap * 100:.1f}cm 下ろして閉じます")
         with self.rec.phase("descend"):
-            self.goto(p["x"], p["y"], z_goal, p["roll"])
+            # 下ろすと、先端は約 0.27 × 下ろす量 だけ、前へずれる (肘の遊び。実測 5 回で前後 -6〜-9mm)。先に、その分だけ後ろへ寄せる
+            q = arm.measured()
+            bx, by = to_world(-DESCENT_FRONT_RATIO * a.gap * 1000, -DESCENT_LEFT_RATIO * a.gap * 1000, q["shoulder_pan"])
+            self.goto(p["x"] + bx / 1000, p["y"] + by / 1000, z_goal, p["roll"])
         with self.rec.phase("refine"):
             if not self.refine_at_level(z_goal):
                 return False
@@ -253,7 +258,7 @@ class WristGrasp:
         with self.rec.phase("close"):
             grip = arm.set_gripper(arm.cfg.gripper_closed)
         self.log(f"  閉じました: 実測 {grip['measured']} (空 {arm.cfg.gripper_empty_closed}) 挟んでいる={grip['holding']}")
-        with self.rec.phase("lift"):
+        with self.rec.phase("lift"), arm.travel(settle_tol=2.5, settle_s=1.0):
             self.goto(p["x"], p["y"], z_goal + LIFT_M, p["roll"])
         gv = arm.measured()["gripper"]
         holding = arm.cfg.grasp_margin < gv - arm.cfg.gripper_empty_closed and gv < arm.cfg.grasp_max
