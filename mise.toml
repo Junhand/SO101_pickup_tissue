@@ -33,6 +33,10 @@ run = "pixi run python scripts/pick.py"
 description = "Mac: 左の皿の孤立した大豆を 1 粒ずつ掴み、右の皿へ運ぶ (例: mise run pick-beans -- --allow-motion -n 4)"
 run = "pixi run python scripts/pick_beans.py"
 
+[tasks.calibrate-wrist]
+description = "Mac: 手首カメラの幾何を校正する (例: mise run calibrate-wrist -- --allow-motion --pixel 129 91)"
+run = "pixi run python scripts/calibrate_wrist.py"
+
 [tasks.grasp]
 description = "Mac: 手首カメラだけで、皿の上の大豆を 1 粒掴む (例: mise run grasp -- --allow-motion --drop 0.225 -0.14 0.03)"
 run = "pixi run python scripts/grasp.py"
