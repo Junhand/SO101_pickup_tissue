@@ -79,6 +79,25 @@ def open_d435(width=640, height=480, fps=None):
 
 
 # ---------------------------------------------------------------- Gemini 305
+def lock_gemini_exposure(pipe, warm_frames: int = 45) -> None:
+    """自動露出と自動ホワイトバランスを、起動直後の値で固定する。自動のままだと、腕が動くたびに明るさと色が揺れ、
+    豆の色 (色相・彩度) で探す処理が、豆を見失う (記録した画像で確認)。照明が変わったら、センサー配信を起動し直す。"""
+    from pyorbbecsdk import OBPropertyID as P
+
+    dev = pipe.get_device()
+    for _ in range(warm_frames):       # 自動調整が落ち着くまで、フレームを流す
+        pipe.wait_for_frames(200)
+    try:
+        vals = {n: dev.get_int_property(getattr(P, n)) for n in ("OB_PROP_COLOR_EXPOSURE_INT", "OB_PROP_COLOR_GAIN_INT", "OB_PROP_COLOR_WHITE_BALANCE_INT")}
+        dev.set_bool_property(P.OB_PROP_COLOR_AUTO_EXPOSURE_BOOL, False)
+        dev.set_bool_property(P.OB_PROP_COLOR_AUTO_WHITE_BALANCE_BOOL, False)
+        for n, v in vals.items():
+            dev.set_int_property(getattr(P, n), v)
+        print(f"Gemini: 露出とホワイトバランスを固定しました {vals}", flush=True)
+    except Exception as e:  # noqa: BLE001 — 固定できなくても配信は続ける
+        print(f"Gemini: 露出の固定に失敗しました ({e})。自動のままです", flush=True)
+
+
 def open_gemini(width=640, height=480, fps=None):
     """Orbbec SDK (pyorbbecsdk v2) でカラーと深度を取る。Gemini 305 は Orbbec SDK v2 系 (pyorbbecsdk2) を使う。"""
     import cv2
@@ -108,6 +127,8 @@ def open_gemini(width=640, height=480, fps=None):
         print(f"Gemini: 深度を有効にできません ({e})。カラーのみ配信します", flush=True)
         depth_profile = None
     pipe.start(cfg)
+    if os.environ.get("GEMINI_LOCK", "1") == "1":
+        lock_gemini_exposure(pipe)
     # Gemini はカラーと深度が別のカメラで、画素の位置が合わない。深度をカラー画像の座標に合わせる (ソフトウェア)
     align = AlignFilter(align_to_stream=OBStreamType.COLOR_STREAM)
     header = {"ok": True, "serial": "gemini305", "has_depth": depth_profile is not None}
