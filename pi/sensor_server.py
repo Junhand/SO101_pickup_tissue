@@ -20,6 +20,11 @@ import subprocess
 import sys
 import time
 
+import os
+
+FPS = int(os.environ.get("SENSOR_FPS", "15"))              # カメラの fps (30 は USB 電流・CPU に注意。tmp の検証で確認)
+GEMINI_DEPTH = os.environ.get("GEMINI_DEPTH", "1") == "1"   # 0: Gemini は深度を取らない (カラーだけ。掴みは深度を使わない)
+D435_DEPTH = os.environ.get("D435_DEPTH", "1") == "1"
 PORTS = {"d435": 5600, "gemini": 5601, "lidar": 5602}
 STALL_S = 5.0  # この時間データが来なければ作り直す
 
@@ -30,12 +35,14 @@ def pack(header: dict, arrays: dict) -> list[bytes]:
 
 
 # ---------------------------------------------------------------- D435
-def open_d435(width=640, height=480, fps=15):
+def open_d435(width=640, height=480, fps=None):
     import pyrealsense2 as rs
 
+    fps = fps or FPS
     cfg = rs.config()
-    cfg.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
-    cfg.enable_stream(rs.stream.infrared, 1, width, height, rs.format.y8, fps)
+    if D435_DEPTH:
+        cfg.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
+        cfg.enable_stream(rs.stream.infrared, 1, width, height, rs.format.y8, fps)
     cfg.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
     pipe = rs.pipeline()
     profile = pipe.start(cfg)  # 失敗は例外 → プロセス終了 → 親が再起動
@@ -55,11 +62,15 @@ def open_d435(width=640, height=480, fps=15):
         ok, frames = pipe.try_wait_for_frames(200)
         if not ok:
             return None
+        import numpy as np
+
+        if not D435_DEPTH:
+            c = frames.get_color_frame()
+            return {"color": np.asanyarray(c.get_data()).copy()} if c else None
         frames = align.process(frames)
         d, ir, c = frames.get_depth_frame(), frames.get_infrared_frame(1), frames.get_color_frame()
         if not (d and ir and c):
             return None
-        import numpy as np
 
         return {"ir": np.asanyarray(ir.get_data()).copy(), "depth": np.asanyarray(d.get_data()).copy(),
                 "color": np.asanyarray(c.get_data()).copy()}
@@ -68,12 +79,13 @@ def open_d435(width=640, height=480, fps=15):
 
 
 # ---------------------------------------------------------------- Gemini 305
-def open_gemini(width=640, height=480, fps=15):
+def open_gemini(width=640, height=480, fps=None):
     """Orbbec SDK (pyorbbecsdk v2) でカラーと深度を取る。Gemini 305 は Orbbec SDK v2 系 (pyorbbecsdk2) を使う。"""
     import cv2
     import numpy as np
     from pyorbbecsdk import AlignFilter, Config, OBFormat, OBSensorType, OBStreamType, Pipeline
 
+    fps = fps or FPS
     pipe = Pipeline()
     cfg = Config()
     def pick(sensor, fmt):
@@ -88,6 +100,8 @@ def open_gemini(width=640, height=480, fps=15):
     color_profile = pick(OBSensorType.COLOR_SENSOR, OBFormat.MJPG)
     cfg.enable_stream(color_profile)
     try:
+        if not GEMINI_DEPTH:
+            raise RuntimeError("GEMINI_DEPTH=0")
         depth_profile = pick(OBSensorType.DEPTH_SENSOR, OBFormat.Y16)
         cfg.enable_stream(depth_profile)
     except Exception as e:  # 深度なしでもカラーは配信する
