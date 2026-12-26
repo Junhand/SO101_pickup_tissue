@@ -45,6 +45,10 @@ run = "pixi run python scripts/grasp.py"
 description = "Mac: リーダーアームで操作しながら、学習用のデータ (30fps の画像、関節、電流、指令) を記録する"
 run = "pixi run python scripts/teleop_record.py"
 
+[tasks.plot-episodes]
+description = "Mac: 記録したエピソード (人とロボット) を、ブラウザで見る HTML にまとめる (output/episodes_view.html)"
+run = "pixi run python scripts/plot_episodes.py"
+
 [tasks.manual]
 description = "Mac: 腕の手動操作 (初期設定と確認)"
 run = "pixi run python scripts/manual.py"
