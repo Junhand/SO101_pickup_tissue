@@ -27,6 +27,7 @@ class Bean:
     y: float
     diameter_px: float
     free: float = 0.0    # 周りの大豆までの余裕 (直径の何倍か)。大きいほど孤立している
+    lat_free: float = 0.0  # 左右 (画像の横、ピンセットの爪が開閉する向き) の余裕 (直径の何倍か)。前後の豆は数えない
 
 
 def masks(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -95,7 +96,11 @@ def all_beans(image: np.ndarray, diam_px: float = DIAM_PX) -> list[Bean]:
         others = np.hypot(pts[:, 0] - x, pts[:, 1] - y)
         others = np.delete(others, i)
         r = float(dist[int(round(y)), int(round(x))])
-        out.append(Bean(float(x), float(y), 2 * r, float(others.min() / diam_px) if others.size else 9.9))
+        dx = np.delete(pts[:, 0] - x, i)
+        dy = np.delete(pts[:, 1] - y, i)
+        row = np.abs(dy) < 0.8 * diam_px        # 爪の高さ (前後) が重なる豆だけ
+        lat = float(np.abs(dx[row]).min() / diam_px) if row.any() else 9.9
+        out.append(Bean(float(x), float(y), 2 * r, float(others.min() / diam_px) if others.size else 9.9, lat))
     return out
 
 

@@ -22,7 +22,8 @@ from tissue_pickup.robot import connection
 from tissue_pickup.robot import kinematics as kin
 from tissue_pickup.vision import beans
 
-FREE_MIN = 3.0          # 孤立度 (直径の何倍) の下限
+FREE_MIN = 1.2          # 周りの豆までの距離 (直径の何倍) の下限。これ未満は、豆が接している
+LAT_MIN = 1.7           # 左右の豆までの距離 (直径の何倍) の下限。爪 (開き約 13mm) が豆の両脇に入る余裕。前後の豆は、爪が横を滑るので構わない
 APPROACH_Z = 0.041      # 掴み始めの手先の高さ (豆の中心の約 7cm 上)
 
 
@@ -33,7 +34,7 @@ def candidates(g: wg.WristGrasp, tip: dict, pan: float):
     ax, ay = g.geo.project((0.0, 0.0, dz))
     out = []
     for b in beans.all_beans(color, diam_px=s * wg.BEAN_MM * 0.8):
-        if b.free < FREE_MIN or not (0.35 * wg.BEAN_MM * s <= b.diameter_px <= 1.3 * wg.BEAN_MM * s):
+        if b.free < FREE_MIN or b.lat_free < LAT_MIN or not (0.35 * wg.BEAN_MM * s <= b.diameter_px <= 1.3 * wg.BEAN_MM * s):
             continue
         if b.y > 190 or b.y < 25 or b.x < 20 or b.x > 620:   # 画像の端 (皿の縁の外へ出る) は選ばない
             continue
