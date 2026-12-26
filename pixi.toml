@@ -15,7 +15,7 @@ python = "3.12.*"
 [pypi-dependencies]
 so101-tissue-pickup = { path = ".", editable = true }
 # 動作を確認した LeRobot の版 (Pi の pi/pixi.toml と同じにする)
-lerobot = { git = "https://github.com/huggingface/lerobot.git", rev = "7957d4e2dc54e6a5c896986f9c85b0073cbd5fd5", extras = ["lekiwi"] }
+lerobot = { git = "https://github.com/huggingface/lerobot.git", rev = "7957d4e2dc54e6a5c896986f9c85b0073cbd5fd5", extras = ["lekiwi", "dataset"] }
 # 動作を確認した版
 mlx = "==0.31.2"
 mlx-lm = "==0.31.3"

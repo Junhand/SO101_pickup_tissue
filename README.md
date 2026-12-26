@@ -615,6 +615,9 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
 - ターミナルでキーを押して Enter: `s` 開始、`e` 終了 (成功)、`f` 終了 (失敗)、`d` 捨てる、`q` 終了。1 エピソード = 豆を 1 粒、掴んで右の皿へ運ぶまで。
 - 安全: 手先が床の下限より下になる指令と、1 コマで 25 度を超える急な飛びは、送りません。緊急停止は `scripts/estop.py`。
 - 記録したエピソードは、`scripts/view_episode.py` で確認できます。`meta.json` に `operator: human` が入ります。
+- **LeRobot 形式への変換** (ACT などの学習用): `mise run to-lerobot` (人のデモ・成功のみ → `data/lerobot/soybean_human`)。`-- --operator all --include-failures` で全部、`-- --fps 15` で間引き、`-- --since 20261226_085000` で、露出固定後のロボットの記録だけ、などを選べます。`observation.state` と `action` は 6 次元の関節角 (度)、画像は `observation.images.wrist` (手首) と `observation.images.front` (前面) で、30fps の AV1 の動画です。サーボの電流・負荷は `effort.*` (ACT の入力には入りません)。元のエピソード名と、人かロボットか、成否は `meta/source_episodes.json`。
+  - Mac で動画を読むときは、`video_backend="pyav"` を指定します (torchcodec は ffmpeg の共有ライブラリがなく、読み込めません)。学習の引数なら `--dataset.video_backend=pyav`。
+  - 変換に、`pixi.toml` の `lerobot` に、extras の `dataset` を足しました (`av`, `datasets` など)。
 - **全体の可視化**: `mise run plot-episodes` で、`output/episodes_view.html` を作ります (`open output/episodes_view.html`)。人とロボットをラベルで分け、各関節の時系列 (位置・電流・負荷)、腕の図、エピソードの個別選択 (クリックで表示/非表示、Shift+クリックでそのエピソードだけ)、グループごとの平均±標準偏差、時間の正規化を切り替えられます。1 エピソードの画像は、`view_episode.py` で見ます。
 
 ### 設定 (`config.json`)

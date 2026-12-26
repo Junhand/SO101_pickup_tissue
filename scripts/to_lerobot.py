@@ -1,0 +1,149 @@
+#!/usr/bin/env python
+"""
+to_lerobot.py — 記録したエピソード (output/episodes/*) を、LeRobot のデータセット形式 (v3) に変換する。ACT などの学習に使う。
+
+    python scripts/to_lerobot.py                                   # 人のデモ (成功のみ) → data/lerobot/soybean_human
+    python scripts/to_lerobot.py --operator all --include-failures # 全部
+    python scripts/to_lerobot.py --fps 15                          # 15Hz に間引く (記録は 30Hz)
+
+各エピソードを、画像の時刻に合わせて、一定の間隔 (--fps) の列にそろえる。
+    observation.state          関節の実測 (度) 6 次元: shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper
+    action                     関節への指令 (度) 6 次元 (人: リーダーアーム / ロボット: スクリプトの指令)
+    observation.images.wrist   手首カメラ (Gemini)  640x480
+    observation.images.front   前面カメラ (D435)    640x480
+    effort.current / effort.load   サーボの電流・負荷 (生の値)。observation. で始めないので、ACT の入力には入らない (必要なら後で使う)
+そろえ方: 各時刻で、画像は「その時刻以前の最新のフレーム」、状態と指令は、時刻の前後の線形補間。
+データセットの中身の補足 (元のエピソード名、人かロボットか、成否) は、<出力>/meta/source_episodes.json に書く。
+"""
+
+import argparse
+import csv
+import json
+import shutil
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from tissue_pickup import config
+
+JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
+TASK = "Pick up one soybean with tweezers and place it on the right plate"
+
+
+def read_jsonl(p: Path) -> list:
+    return [json.loads(l) for l in p.read_text().splitlines() if l]
+
+
+def read_index(p: Path) -> tuple[np.ndarray, list[int]]:
+    rows = list(csv.DictReader(p.open()))
+    return np.array([float(r["time"]) for r in rows]), [int(r["seq"]) for r in rows]
+
+
+def load(d: Path) -> dict | None:
+    try:
+        meta = json.loads((d / "meta.json").read_text())
+        st = read_jsonl(d / "state.jsonl")
+        ac = read_jsonl(d / "actions.jsonl")
+        tw, sw = read_index(d / "gemini" / "index.csv")
+        tf, sf = read_index(d / "d435" / "index.csv")
+    except (OSError, ValueError, KeyError):
+        return None
+    if len(st) < 30 or len(ac) < 30 or len(tw) < 30 or len(tf) < 30:
+        return None
+    return {"dir": d, "meta": meta, "t_state": np.array([r["t"] for r in st]),
+            "state": np.array([[r["pos"][j] for j in JOINTS] for r in st]),
+            "cur": np.array([[(r.get("current") or {}).get(j, 0) or 0 for j in JOINTS] for r in st], float),
+            "load": np.array([[(r.get("load") or {}).get(j, 0) or 0 for j in JOINTS] for r in st], float),
+            "t_act": np.array([r["t"] for r in ac]), "act": np.array([r["q"] + [r["grip"]] for r in ac]),
+            "wrist": (tw, sw), "front": (tf, sf)}
+
+
+def interp(t: np.ndarray, tt: np.ndarray, v: np.ndarray) -> np.ndarray:
+    return np.stack([np.interp(t, tt, v[:, i]) for i in range(v.shape[1])], axis=1)
+
+
+def frames_of(ep: dict, fps: int):
+    """各コマ (時刻、画像 2 枚、状態、指令、電流、負荷)。範囲は、全データが揃う区間。"""
+    t0 = max(ep["wrist"][0][0], ep["front"][0][0], ep["t_state"][0], ep["t_act"][0])
+    t1 = min(ep["wrist"][0][-1], ep["front"][0][-1], ep["t_state"][-1], ep["t_act"][-1])
+    n = int((t1 - t0) * fps)
+    t = t0 + np.arange(n) / fps
+    iw = np.clip(np.searchsorted(ep["wrist"][0], t, side="right") - 1, 0, None)
+    jf = np.clip(np.searchsorted(ep["front"][0], t, side="right") - 1, 0, None)
+    state, act = interp(t, ep["t_state"], ep["state"]), interp(t, ep["t_act"], ep["act"])
+    ni = np.clip(np.searchsorted(ep["t_state"], t), 0, len(ep["t_state"]) - 1)
+    d = ep["dir"]
+    for k in range(n):
+        w = cv2.imread(str(d / "gemini" / f"{ep['wrist'][1][iw[k]]:07d}.jpg"))
+        f = cv2.imread(str(d / "d435" / f"{ep['front'][1][jf[k]]:07d}.jpg"))
+        if w is None or f is None:
+            continue
+        yield {"observation.images.wrist": cv2.cvtColor(w, cv2.COLOR_BGR2RGB), "observation.images.front": cv2.cvtColor(f, cv2.COLOR_BGR2RGB),
+               "observation.state": state[k].astype(np.float32), "action": act[k].astype(np.float32),
+               "effort.current": ep["cur"][ni[k]].astype(np.float32), "effort.load": ep["load"][ni[k]].astype(np.float32),
+               "task": TASK}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=str(config.output_dir() / "episodes"))
+    ap.add_argument("--out", default=str(config.DATA / "lerobot" / "soybean_human"))
+    ap.add_argument("--repo-id", default="local/soybean_pick")
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--operator", choices=["human", "robot", "all"], default="human")
+    ap.add_argument("--include-failures", action="store_true")
+    ap.add_argument("--since", default="", help="この名前 (日時) 以降のエピソードだけ (例 20261226_085000)。ロボットの記録は、露出の固定後が揃っている")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--overwrite", action="store_true")
+    args = ap.parse_args()
+
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    out = Path(args.out)
+    if out.exists():
+        if not args.overwrite:
+            raise SystemExit(f"❌ {out} があります。--overwrite で作り直します")
+        shutil.rmtree(out)
+    eps = []
+    for d in sorted(Path(args.root).iterdir()):
+        if not d.is_dir() or d.name.startswith("test_") or d.name.split("_", 1)[-1] < args.since:
+            continue
+        e = load(d)
+        if e is None:
+            continue
+        op = e["meta"].get("operator", "robot")
+        if args.operator != "all" and op != args.operator:
+            continue
+        if not e["meta"].get("success") and not args.include_failures:
+            continue
+        e["operator"] = op
+        eps.append(e)
+    if args.limit:
+        eps = eps[:args.limit]
+    if not eps:
+        raise SystemExit("❌ 対象のエピソードがありません")
+    img = {"dtype": "video", "shape": (480, 640, 3), "names": ["height", "width", "channels"]}
+    vec = lambda: {"dtype": "float32", "shape": (6,), "names": JOINTS}
+    features = {"observation.images.wrist": img, "observation.images.front": dict(img), "observation.state": vec(), "action": vec(),
+                "effort.current": vec(), "effort.load": vec()}
+    ds = LeRobotDataset.create(args.repo_id, args.fps, features, root=out, robot_type="so101_follower", use_videos=True)
+    src, total = [], 0
+    for i, e in enumerate(eps):
+        n = 0
+        for fr in frames_of(e, args.fps):
+            ds.add_frame(fr)
+            n += 1
+        ds.save_episode()
+        total += n
+        src.append({"episode_index": i, "source": e["dir"].name, "operator": e["operator"], "success": bool(e["meta"].get("success")),
+                    "reason": e["meta"].get("reason"), "frames": n})
+        print(f"[{i + 1}/{len(eps)}] {e['dir'].name} ({e['operator']}, {'成功' if e['meta'].get('success') else '失敗'}) {n} コマ ({n / args.fps:.1f} 秒)", flush=True)
+    ds.finalize()
+    (out / "meta").mkdir(exist_ok=True)
+    (out / "meta" / "source_episodes.json").write_text(json.dumps(src, ensure_ascii=False, indent=1))
+    print(f"\n完了: {len(eps)} エピソード / {total} コマ ({args.fps}fps) → {out}")
+
+
+if __name__ == "__main__":
+    main()
