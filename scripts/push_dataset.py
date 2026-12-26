@@ -2,7 +2,7 @@
 """
 push_dataset.py — 変換した LeRobot のデータセットを、自分の Hugging Face (Hub) へ送る。Colab で学習するときに、そこから読む。
 
-    huggingface-cli login            # 先に一度。書き込み権限のあるトークンで
+    mise exec -- pixi run hf auth login            # 先に一度。書き込み権限のあるトークンで
     mise run push-dataset -- --repo-id あなたのユーザー名/soybean_human
 
 既定は、非公開 (private) のリポジトリ。--public で公開。同じ名前へ送り直すと、上書きされる (増えたデモを足すときも、同じ)。

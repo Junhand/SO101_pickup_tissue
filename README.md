@@ -619,7 +619,7 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
   - Mac で動画を読むときは、`video_backend="pyav"` を指定します (torchcodec は ffmpeg の共有ライブラリがなく、読み込めません)。学習の引数なら `--dataset.video_backend=pyav`。
   - 変換に、`pixi.toml` の `lerobot` に、extras の `dataset` を足しました (`av`, `datasets` など)。
 - **学習 (Google Colab)**: [colab/train_act.ipynb](colab/train_act.ipynb) を Colab に開き、上から順にセルを実行します (各セルは、コピーして、貼り付けても動きます)。
-  1. Mac で、`huggingface-cli login` のあと、`mise run push-dataset -- --repo-id ユーザー名/soybean_human` で、データセットを、自分の Hugging Face (既定は非公開) へ送る。
+  1. Mac で、`mise exec -- pixi run hf auth login` のあと、`mise run push-dataset -- --repo-id ユーザー名/soybean_human` で、データセットを、自分の Hugging Face (既定は非公開) へ送る。
   2. Colab の「シークレット」に、`HF_TOKEN` (読み取り権限) を登録し、ランタイムを GPU にする。
   3. ③のリポジトリ名を書き換え、①〜⑦を実行する。学習のチェックポイントは、Google ドライブ (`マイドライブ/so101/outputs/act_soybean_c50_n10`) に残り、セッションが切れても、⑤を実行し直すと、続きから再開する。
   4. ⑦は、学習に使わなかった最後の 4 件で、予測と、人の動きを比べる (開ループ)。
