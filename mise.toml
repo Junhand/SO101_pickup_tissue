@@ -53,6 +53,10 @@ run = "pixi run python scripts/plot_episodes.py"
 description = "Mac: 記録したエピソードを、LeRobot のデータセット形式に変換する (data/lerobot/soybean_human)"
 run = "pixi run python scripts/to_lerobot.py"
 
+[tasks.push-dataset]
+description = "Mac: LeRobot のデータセットを、自分の Hugging Face へ送る (Colab で学習するため)。例: mise run push-dataset -- --repo-id ユーザー名/soybean_human"
+run = "pixi run python scripts/push_dataset.py"
+
 [tasks.manual]
 description = "Mac: 腕の手動操作 (初期設定と確認)"
 run = "pixi run python scripts/manual.py"
