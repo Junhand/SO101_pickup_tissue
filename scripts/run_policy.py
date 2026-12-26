@@ -1,0 +1,192 @@
+#!/usr/bin/env python
+"""
+run_policy.py — 学習した ACT のモデルで、実機の腕を動かす (Mac で推論し、指令を Pi へ送る)。
+
+    # まず、腕を動かさずに、予測だけを確認 (安全)
+    mise run run-policy -- --model models/act/checkpoints/030000/pretrained_model --dry-run
+    # 実機で動かす (腕を畳んだ姿勢 = 学習のデモの開始姿勢から始める。estop を開き、周りを空ける)
+    mise run run-policy -- --model models/act/checkpoints/030000/pretrained_model --allow-motion --record
+
+--model は、手元のフォルダ (config.json と model.safetensors のあるフォルダ)、または Hugging Face のリポジトリ名
+(学習が終わった完成版は、リポジトリの直下にある)。
+操作 (ターミナルでキー + Enter): s=開始 / e=成功で終了 / f=失敗で終了 / q=止めて終了。実行中の Ctrl+C は、腕をその場で止める。
+安全: 手先が床の下限を割る指令、1 コマの急な動き、実測との大きなずれは、止める。緊急停止は scripts/estop.py。
+Pi のセンサー配信は、学習のデータと同じ条件 (30fps、カラーのみ、露出固定) で起動しておく。
+"""
+
+import argparse
+import select
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import torch
+
+from tissue_pickup import config, recording, sensors
+from tissue_pickup.robot import arm as arm_control
+from tissue_pickup.robot import connection
+from tissue_pickup.robot import kinematics as kin
+
+JOINTS = [*kin.ARM_JOINTS, "gripper"]
+HZ = 30.0
+
+
+def pick_device(name: str | None) -> str:
+    if name:
+        return name
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
+def load_policy(model: str, device: str):
+    from lerobot.configs.policies import PreTrainedConfig
+    from lerobot.policies.act.modeling_act import ACTPolicy
+    from lerobot.policies.factory import make_pre_post_processors
+
+    cfg = PreTrainedConfig.from_pretrained(model)
+    cfg.device = device                     # Colab (cuda) で学習したモデルを、Mac (mps / cpu) で動かす
+    policy = ACTPolicy.from_pretrained(model, config=cfg).to(device).eval()
+    pre, post = make_pre_post_processors(cfg, pretrained_path=model,
+                                         preprocessor_overrides={"device_processor": {"device": device}})
+    return policy, pre, post
+
+
+def read_camera(name: str) -> torch.Tensor:
+    bgr = sensors.fetch(name, jpeg=True, max_age_s=1.0)["color"]
+    return torch.from_numpy(np.ascontiguousarray(bgr[..., ::-1])).permute(2, 0, 1).float() / 255.0     # RGB, CHW, 0〜1
+
+
+def observe(arm: arm_control.Arm, pool: ThreadPoolExecutor) -> dict:
+    fw, ff = pool.submit(read_camera, "gemini"), pool.submit(read_camera, "d435")     # 2 台を並行して取る
+    q = arm.measured()
+    state = torch.tensor([q[j] for j in JOINTS], dtype=torch.float32)
+    return {"observation.state": state, "observation.images.wrist": fw.result(), "observation.images.front": ff.result()}
+
+
+def read_key() -> str | None:
+    if select.select([sys.stdin], [], [], 0)[0]:
+        return sys.stdin.readline().strip().lower()[:1]
+    return None
+
+
+def clamp_step(cmd: np.ndarray, prev: np.ndarray, max_arm: float, max_grip: float) -> np.ndarray:
+    lim = np.array([max_arm] * 5 + [max_grip])
+    return prev + np.clip(cmd - prev, -lim, lim)
+
+
+def run_episode(arm, policy, pre, post, pool, args, ep) -> tuple[bool | None, str]:
+    """1 回の試行。戻り値 (成功か (None=記録しない)、理由)。"""
+    exec_steps = args.exec_steps or policy.config.n_action_steps
+    prev = np.array([arm.measured()[j] for j in JOINTS])
+    t_start, step, stuck = time.perf_counter(), 0, 0
+    while True:
+        if time.perf_counter() - t_start > args.duration:
+            return False, "timeout"
+        key = read_key()
+        if key in ("e", "f", "q"):
+            return {"e": True, "f": False, "q": None}[key], {"e": "", "f": "human_fail", "q": "quit"}[key]
+        t0 = time.perf_counter()
+        batch = observe(arm, pool)
+        t1 = time.perf_counter()
+        with torch.no_grad():
+            chunk = policy.predict_action_chunk(pre(batch))
+            actions = post(chunk).squeeze(0).cpu().numpy()          # (チャンク, 6) 度
+        t2 = time.perf_counter()
+        meas = batch["observation.state"].numpy()
+        print(f"[{time.perf_counter() - t_start:5.1f}s] 観測 {1000 * (t1 - t0):3.0f}ms / 推論 {1000 * (t2 - t1):3.0f}ms / 先頭の指令 − 実測 [度]: "
+              + " ".join(f"{d:+5.1f}" for d in actions[0] - meas), flush=True)
+        if args.dry_run:
+            time.sleep(0.3)
+            continue
+        for k in range(exec_steps):
+            tick = time.perf_counter()
+            cmd = clamp_step(actions[k], prev, args.max_step_deg, args.max_grip_step)
+            measured = np.array([arm.measured()[j] for j in JOINTS]) if k == 0 else None
+            if measured is not None and np.max(np.abs(cmd[:5] - measured[:5])) > args.max_err_deg:
+                arm.stop()
+                return False, f"実測との差が大きい ({np.max(np.abs(cmd[:5] - measured[:5])):.0f} 度)"
+            if arm._z(cmd[:5]) < arm.cfg.z_min - 0.005:                # 床より下へは送らない
+                stuck += 1
+                if stuck > 10:
+                    arm.stop()
+                    return False, "床の下限"
+            else:
+                stuck = 0
+                arm._send(cmd[:5], float(cmd[5]))
+                arm.plan, arm.grip_cmd, prev = cmd[:5].copy(), float(cmd[5]), cmd
+            time.sleep(max(1.0 / HZ - (time.perf_counter() - tick), 0.0))
+            step += 1
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="学習した ACT で、実機の腕を動かす")
+    ap.add_argument("--model", required=True, help="モデルのフォルダ、または Hugging Face のリポジトリ名")
+    ap.add_argument("--device", help="mps / cpu / cuda (省略時は自動)")
+    ap.add_argument("--exec-steps", type=int, help="1 回の予測から実行するコマ数 (省略時は、モデルの n_action_steps)")
+    ap.add_argument("--duration", type=float, default=40.0, help="1 回の試行の最長 [秒]")
+    ap.add_argument("--max-step-deg", type=float, default=6.0, help="1 コマ (1/30 秒) に、関節が動く上限 [度]")
+    ap.add_argument("--max-grip-step", type=float, default=15.0, help="グリッパーの 1 コマの上限")
+    ap.add_argument("--max-err-deg", type=float, default=35.0, help="指令と実測の差の上限 [度]。超えたら止める")
+    ap.add_argument("--dry-run", action="store_true", help="予測だけを表示して、腕は動かさない")
+    ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (--dry-run でないときに必須)")
+    ap.add_argument("--record", action="store_true", help="試行ごとに、学習用の記録 (operator=policy) を残す")
+    ap.add_argument("--remote-ip")
+    args = ap.parse_args()
+    if not args.dry_run and not args.allow_motion:
+        ap.error("腕を動かすには --allow-motion を付けてください (予測だけなら --dry-run)")
+
+    device = pick_device(args.device)
+    print(f"モデルを読み込みます: {args.model} (device={device})")
+    policy, pre, post = load_policy(args.model, device)
+    c = policy.config
+    print(f"チャンク {c.chunk_size} / 実行 {args.exec_steps or c.n_action_steps} / 入力 {list(c.input_features)}")
+    connection.quiet_client_log()
+    arm = arm_control.Arm(connection.connect(config.remote_ip(args.remote_ip)))
+    ep = recording.Episode(arm, enabled=args.record and not args.dry_run)
+    pool = ThreadPoolExecutor(max_workers=2)
+    n_ok = n_ng = 0
+    try:
+        while True:
+            q = arm.measured()
+            print(f"\n腕の姿勢 (度): " + " ".join(f"{j} {q[j]:.0f}" for j in JOINTS) + f" / 電圧 {arm.battery_v()}V")
+            print("学習のデモは、腕を畳んだ姿勢から始めました。準備ができたら s + Enter (q + Enter で終了): ", end="", flush=True)
+            k = ""
+            while k not in ("s", "q"):
+                k = (read_key() or "")
+                time.sleep(0.05)
+            if k == "q":
+                break
+            policy.reset()
+            if args.record and not args.dry_run:
+                ep.start("policy", operator="policy", model=str(args.model))
+            print("▶ 実行中: e=成功で終了 / f=失敗で終了 / q=止める")
+            try:
+                ok, why = run_episode(arm, policy, pre, post, pool, args, ep)
+            except KeyboardInterrupt:
+                arm.stop()
+                ok, why = False, "interrupted"
+            except arm_control.ArmError as e:
+                print(f"■ {e}")
+                ok, why = False, type(e).__name__
+            if not args.dry_run:
+                arm.stop()
+            if ok is None:
+                ep.finish(False, reason="quit") if ep.name else None
+                break
+            print(f"{'✅ 成功' if ok else '❌ 失敗'} {why}")
+            if ep.name:
+                ep.finish(ok, reason=None if ok else why)
+            n_ok, n_ng = n_ok + ok, n_ng + (not ok)
+            print(f"ここまで: 成功 {n_ok} / 失敗 {n_ng}")
+    finally:
+        if not args.dry_run:
+            arm.stop()
+        ep.wait()
+        pool.shutdown()
+    print(f"結果: 成功 {n_ok} / 失敗 {n_ng}")
+
+
+if __name__ == "__main__":
+    main()

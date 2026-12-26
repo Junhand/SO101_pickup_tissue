@@ -624,6 +624,13 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
   3. ③のリポジトリ名を書き換え、①〜⑦を実行する。学習のチェックポイントは、Google ドライブ (`マイドライブ/so101/outputs/act_soybean_c50_n10`) に残り、セッションが切れても、⑤を実行し直すと、続きから再開する。
   4. ⑦は、学習に使わなかった最後の 4 件で、予測と、人の動きを比べる (開ループ)。
   - 学習は、ACT (`lerobot-train --policy.type=act`)。入力は、手首・前面カメラと関節の実測、出力は、関節の指令 (チャンク 50 = 約 1.7 秒、0.33 秒ごとに再計画)。`effort.*` は入らない。Mac で小さく試すときは、`pixi.toml` に `accelerate` を足してある。
+- **学習したモデルを、実機で動かす** (`run-policy`):
+  1. モデルを取る: `mise exec -- pixi run hf download Junhand/act_soybean_c50_n10_mix --local-dir models/act_soybean_c50_n10_mix` (学習が終わった完成版は、リポジトリの直下。途中のチェックポイントは、`checkpoints/030000/pretrained_model/`)。
+  2. Pi のセンサー配信を、**学習のデータと同じ条件** (30fps、カラーのみ、露出固定) で起動し、ホストも起動する。腕は、学習のデモの開始姿勢 (畳んだ姿勢 `rest`) にする。
+  3. **まず、腕を動かさずに、予測だけを確認**: `mise run run-policy -- --model models/act_soybean_c50_n10_mix --dry-run`。`s` + Enter で始まり、1 回の予測ごとに、観測と推論の時間と、「先頭の指令 − 実測」の差を表示する。差が数度以内なら、妥当。
+  4. 実機で動かす (estop を開き、腕の周りを空ける。最初は、必ず、そばで見守る): `mise run run-policy -- --model models/act_soybean_c50_n10_mix --allow-motion --record`。`s` で開始、`e` 成功で終了、`f` 失敗で終了、`q` 止めて終了。`--record` で、試行ごとの記録 (`operator=policy`) が残る。
+  - 安全: 手先が床の下限を割る指令は送らない。1 コマの動きは 6 度まで (`--max-step-deg`)。指令と実測の差が 35 度を超えたら止める (`--max-err-deg`)。最長 40 秒 (`--duration`)。緊急停止は `scripts/estop.py`、実行中の Ctrl+C は腕をその場で止める。
+  - 推論は Mac の MPS で、約 40ms (Colab の CUDA で学習したモデルも、そのまま読める)。0.33 秒ごとに予測し直し、その間は、10 コマ分の指令を、30Hz で送る。
 - **全体の可視化**: `mise run plot-episodes` で、`output/episodes_view.html` を作ります (`open output/episodes_view.html`)。人とロボットをラベルで分け、各関節の時系列 (位置・電流・負荷)、腕の図、エピソードの個別選択 (クリックで表示/非表示、Shift+クリックでそのエピソードだけ)、グループごとの平均±標準偏差、時間の正規化を切り替えられます。1 エピソードの画像は、`view_episode.py` で見ます。
 
 ### 設定 (`config.json`)

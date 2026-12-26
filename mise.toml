@@ -57,6 +57,10 @@ run = "pixi run python scripts/to_lerobot.py"
 description = "Mac: LeRobot のデータセットを、自分の Hugging Face へ送る (Colab で学習するため)。例: mise run push-dataset -- --repo-id ユーザー名/soybean_human"
 run = "pixi run python scripts/push_dataset.py"
 
+[tasks.run-policy]
+description = "Mac: 学習した ACT のモデルで、実機の腕を動かす。例: mise run run-policy -- --model <モデル> --dry-run"
+run = "pixi run python scripts/run_policy.py"
+
 [tasks.manual]
 description = "Mac: 腕の手動操作 (初期設定と確認)"
 run = "pixi run python scripts/manual.py"
