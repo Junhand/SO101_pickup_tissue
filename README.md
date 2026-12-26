@@ -630,6 +630,7 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
   3. **まず、腕を動かさずに、予測だけを確認**: `mise run run-policy -- --model models/act_soybean_c50_n10_mix --dry-run`。`s` + Enter で始まり、1 回の予測ごとに、観測と推論の時間と、「先頭の指令 − 実測」の差を表示する。差が数度以内なら、妥当。
   4. 実機で動かす (estop を開き、腕の周りを空ける。最初は、必ず、そばで見守る): `mise run run-policy -- --model models/act_soybean_c50_n10_mix --allow-motion --record`。`s` で開始、`e` 成功で終了、`f` 失敗で終了、`q` 止めて終了。`--record` で、試行ごとの記録 (`operator=policy`) が残る。
   - 安全: 手先が床の下限を割る指令は送らない。1 コマの動きは 6 度まで (`--max-step-deg`)。指令と実測の差が 35 度を超えたら止める (`--max-err-deg`)。最長 40 秒 (`--duration`)。緊急停止は `scripts/estop.py`、実行中の Ctrl+C は腕をその場で止める。
+  - **開始姿勢**: 学習のデモは、作業姿勢 (左の皿の上、手先 x=0.214 y=0.039 z=0.022、グリッパー約 12) から始まり、畳んだ姿勢 (`rest`) から始まったデモは 0 / 40 件。畳んだ姿勢では、モデルが、大きな指令 (肩 +57 度など) を出してしまう (実測)。そこで、`run-policy` は、既定で (`--start workspace`)、試行の前に、デモの開始姿勢へ動かす。姿勢だけ確認したいときは、`--start-only --allow-motion`。
   - 推論は Mac の MPS で、約 40ms (Colab の CUDA で学習したモデルも、そのまま読める)。0.33 秒ごとに予測し直し、その間は、10 コマ分の指令を、30Hz で送る。
 - **全体の可視化**: `mise run plot-episodes` で、`output/episodes_view.html` を作ります (`open output/episodes_view.html`)。人とロボットをラベルで分け、各関節の時系列 (位置・電流・負荷)、腕の図、エピソードの個別選択 (クリックで表示/非表示、Shift+クリックでそのエピソードだけ)、グループごとの平均±標準偏差、時間の正規化を切り替えられます。1 エピソードの画像は、`view_episode.py` で見ます。
 

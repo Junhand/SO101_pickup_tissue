@@ -30,6 +30,9 @@ from tissue_pickup.robot import kinematics as kin
 
 JOINTS = [*kin.ARM_JOINTS, "gripper"]
 HZ = 30.0
+# 人のデモ 40 件の、開始姿勢の中央値 (関節の度)。手先は、左の皿の上 x=0.214 y=0.039 z=0.022。
+# 畳んだ姿勢 (rest) は、デモにほとんど出てこない (0 / 40 件) ので、モデルは、そこから、正しく動けない
+START = {"shoulder_pan": -13.2, "shoulder_lift": 9.8, "elbow_flex": 11.0, "wrist_flex": 75.6, "wrist_roll": 19.3, "gripper": 12.3}
 
 
 def pick_device(name: str | None) -> str:
@@ -74,6 +77,16 @@ def read_key() -> str | None:
 def clamp_step(cmd: np.ndarray, prev: np.ndarray, max_arm: float, max_grip: float) -> np.ndarray:
     lim = np.array([max_arm] * 5 + [max_grip])
     return prev + np.clip(cmd - prev, -lim, lim)
+
+
+def go_to_start(arm: arm_control.Arm) -> None:
+    """腕を、デモの開始姿勢へ動かす (畳んだ姿勢からは、中間姿勢を通る)。グリッパーは、デモと同じ開きにする。"""
+    print("▶ デモの開始姿勢へ動かします (数秒)...", flush=True)
+    arm.go_ready()
+    arm.move_joints_to(arm._vec(START), "start")
+    arm.set_gripper(START["gripper"])
+    q = arm.measured()
+    print("  到達: " + " ".join(f"{j} {q[j]:.0f}" for j in JOINTS), flush=True)
 
 
 def run_episode(arm, policy, pre, post, pool, args, ep) -> tuple[bool | None, str]:
@@ -129,6 +142,9 @@ def main() -> None:
     ap.add_argument("--max-step-deg", type=float, default=6.0, help="1 コマ (1/30 秒) に、関節が動く上限 [度]")
     ap.add_argument("--max-grip-step", type=float, default=15.0, help="グリッパーの 1 コマの上限")
     ap.add_argument("--max-err-deg", type=float, default=35.0, help="指令と実測の差の上限 [度]。超えたら止める")
+    ap.add_argument("--start", choices=["workspace", "current"], default="workspace",
+                    help="試行の前に、デモの開始姿勢 (作業姿勢) へ動かす (既定)。current は、いまの姿勢から始める")
+    ap.add_argument("--start-only", action="store_true", help="開始姿勢へ動かすだけで終了する (姿勢の確認用。--allow-motion が必要)")
     ap.add_argument("--dry-run", action="store_true", help="予測だけを表示して、腕は動かさない")
     ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (--dry-run でないときに必須)")
     ap.add_argument("--record", action="store_true", help="試行ごとに、学習用の記録 (operator=policy) を残す")
@@ -146,6 +162,11 @@ def main() -> None:
     arm = arm_control.Arm(connection.connect(config.remote_ip(args.remote_ip)))
     ep = recording.Episode(arm, enabled=args.record and not args.dry_run)
     pool = ThreadPoolExecutor(max_workers=2)
+    if args.start_only:
+        if args.dry_run or not args.allow_motion:
+            ap.error("--start-only は、--allow-motion が必要です (腕が動きます)")
+        go_to_start(arm)
+        return
     n_ok = n_ng = 0
     try:
         while True:
@@ -158,6 +179,8 @@ def main() -> None:
                 time.sleep(0.05)
             if k == "q":
                 break
+            if args.start == "workspace" and not args.dry_run:
+                go_to_start(arm)
             policy.reset()
             if args.record and not args.dry_run:
                 ep.start("policy", operator="policy", model=str(args.model))
