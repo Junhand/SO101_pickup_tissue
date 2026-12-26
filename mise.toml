@@ -41,6 +41,10 @@ run = "pixi run python scripts/calibrate_wrist.py"
 description = "Mac: 手首カメラだけで、皿の上の大豆を 1 粒掴む (例: mise run grasp -- --allow-motion --drop 0.225 -0.14 0.03)"
 run = "pixi run python scripts/grasp.py"
 
+[tasks.teleop-record]
+description = "Mac: リーダーアームで操作しながら、学習用のデータ (30fps の画像、関節、電流、指令) を記録する"
+run = "pixi run python scripts/teleop_record.py"
+
 [tasks.manual]
 description = "Mac: 腕の手動操作 (初期設定と確認)"
 run = "pixi run python scripts/manual.py"

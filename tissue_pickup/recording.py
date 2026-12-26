@@ -104,6 +104,17 @@ class Episode:
         else:
             print(f"⚠️ {name} の Pi からのコピーに失敗: {r.stderr.decode()[:120]}", flush=True)
 
+    def discard(self) -> None:
+        """記録を止めて、保存しない (Pi 側の分も消す)。"""
+        if self.name is None:
+            return
+        self.arm.action_log = None
+        for k, addr in {"host": config.sensor_addr("battery"), **{c: config.sensor_addr(c) for c in CAMERAS}}.items():
+            _request(addr, b"rec_stop")
+        host = f"pi@{config.remote_ip()}"
+        subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"rm -rf ~/recordings/{self.name}"], capture_output=True)
+        self.name = None
+
     def wait(self) -> None:
         """バックグラウンドのコピーが終わるのを待つ (終了前に呼ぶ)。"""
         for t in self._threads:

@@ -602,6 +602,20 @@ mise run calibrate-wrist -- --allow-motion --pixel U V
 - 大きさは、30 秒のエピソードで約 80MB (2 台のカメラ、JPEG 品質 90) です。1,000 エピソードで約 80GB。
 - Pi 側に更新を反映したあと、`pi:host` と `pi:sensors` を起動し直してください (腕を `rest` で畳んでから)。
 
+### リーダーアームで、人のデモを記録する (`teleop-record`)
+
+人が、リーダーアームでロボットの腕を操作して、豆を運ぶ様子を、同じ形式 (`output/episodes/`) で記録します。
+
+```bash
+mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは lerobot-find-port で調べる。1 つだけなら省略できる
+```
+
+- 前提: Pi のセンサー配信 (30fps) とホストが起動していること。リーダーアームは、`lerobot-calibrate` で校正済み (`--leader-id`、既定 `my_leader_arm`)。
+- 始めるとき、リーダーとロボットの姿勢の差が 15 度を超える関節があれば、リーダーを近づけるよう求められます。
+- ターミナルでキーを押して Enter: `s` 開始、`e` 終了 (成功)、`f` 終了 (失敗)、`d` 捨てる、`q` 終了。1 エピソード = 豆を 1 粒、掴んで右の皿へ運ぶまで。
+- 安全: 手先が床の下限より下になる指令と、1 コマで 25 度を超える急な飛びは、送りません。緊急停止は `scripts/estop.py`。
+- 記録したエピソードは、`scripts/view_episode.py` で確認できます。`meta.json` に `operator: human` が入ります。
+
 ### 設定 (`config.json`)
 
 | 項目 | 内容 |
