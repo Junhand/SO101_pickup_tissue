@@ -172,7 +172,7 @@ def main() -> None:
         while True:
             q = arm.measured()
             print(f"\n腕の姿勢 (度): " + " ".join(f"{j} {q[j]:.0f}" for j in JOINTS) + f" / 電圧 {arm.battery_v()}V")
-            print("学習のデモは、腕を畳んだ姿勢から始めました。準備ができたら s + Enter (q + Enter で終了): ", end="", flush=True)
+            print("学習のデモは、作業姿勢から始めました (--start workspace なら、s で、そこへ動かします。--dry-run は動かさない)。準備ができたら s + Enter (q + Enter で終了): ", end="", flush=True)
             k = ""
             while k not in ("s", "q"):
                 k = (read_key() or "")
