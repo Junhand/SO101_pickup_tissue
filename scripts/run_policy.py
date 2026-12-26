@@ -79,6 +79,27 @@ def clamp_step(cmd: np.ndarray, prev: np.ndarray, max_arm: float, max_grip: floa
     return prev + np.clip(cmd - prev, -lim, lim)
 
 
+def go_near_bean(arm) -> None:
+    """手首カメラで、孤立した大豆を探し、その真上 (豆の中心から約 4cm 上) へ手先を動かす。"""
+    import math
+    import pick_beans
+    from tissue_pickup.picking import wrist_grasp as wg
+    from tissue_pickup.robot import kinematics as kin
+    g = wg.WristGrasp(arm, log=lambda *a: None)
+    arm.set_gripper(arm.cfg.gripper_open)
+    with arm.travel():
+        arm.move_tip(0.20, 0.06, 0.05, wg.PITCH, 0.0)
+    q = arm.measured()
+    cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], 1.2, 1.7)
+    if not cands:
+        raise SystemExit("大豆が見つかりません")
+    _, b, x, y = cands[0]
+    print(f"▶ 豆の真上へ動かします: x={x:.3f} y={y:.3f} (画素 {b.x:.0f},{b.y:.0f})")
+    with arm.travel():
+        arm.move_tip(x, y, pick_beans.APPROACH_Z, wg.PITCH, 0.0)
+    arm.set_gripper(START["gripper"])               # デモと同じ開き
+
+
 def go_to_start(arm: arm_control.Arm) -> None:
     """腕を、デモの開始姿勢へ動かす (畳んだ姿勢からは、中間姿勢を通る)。グリッパーは、デモと同じ開きにする。"""
     print("▶ デモの開始姿勢へ動かします (数秒)...", flush=True)
@@ -144,6 +165,7 @@ def main() -> None:
     ap.add_argument("--max-err-deg", type=float, default=35.0, help="指令と実測の差の上限 [度]。超えたら止める")
     ap.add_argument("--start", choices=["workspace", "current"], default="workspace",
                     help="試行の前に、デモの開始姿勢 (作業姿勢) へ動かす (既定)。current は、いまの姿勢から始める")
+    ap.add_argument("--near-bean", action="store_true", help="試行の前に、手首カメラで大豆を探し、その真上 (約 4cm) へ動かしてから、モデルに任せる (豆の近くから始めたときの動きを見る)")
     ap.add_argument("--start-only", action="store_true", help="開始姿勢へ動かすだけで終了する (姿勢の確認用。--allow-motion が必要)")
     ap.add_argument("--dry-run", action="store_true", help="予測だけを表示して、腕は動かさない")
     ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (--dry-run でないときに必須)")
@@ -179,7 +201,9 @@ def main() -> None:
                 time.sleep(0.05)
             if k == "q":
                 break
-            if args.start == "workspace" and not args.dry_run:
+            if args.near_bean and not args.dry_run:
+                go_near_bean(arm)
+            elif args.start == "workspace" and not args.dry_run:
                 go_to_start(arm)
             policy.reset()
             if args.record and not args.dry_run:
