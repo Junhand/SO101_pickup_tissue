@@ -621,9 +621,9 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
 - **学習 (Google Colab)**: [colab/train_act.ipynb](colab/train_act.ipynb) を Colab に開き、上から順にセルを実行します (各セルは、コピーして、貼り付けても動きます)。
   1. Mac で、`huggingface-cli login` のあと、`mise run push-dataset -- --repo-id ユーザー名/soybean_human` で、データセットを、自分の Hugging Face (既定は非公開) へ送る。
   2. Colab の「シークレット」に、`HF_TOKEN` (読み取り権限) を登録し、ランタイムを GPU にする。
-  3. ③のリポジトリ名を書き換え、①〜⑦を実行する。学習のチェックポイントは、Google ドライブ (`マイドライブ/so101/outputs/act_soybean`) に残り、セッションが切れても、⑤を実行し直すと、続きから再開する。
+  3. ③のリポジトリ名を書き換え、①〜⑦を実行する。学習のチェックポイントは、Google ドライブ (`マイドライブ/so101/outputs/act_soybean_c50_n10`) に残り、セッションが切れても、⑤を実行し直すと、続きから再開する。
   4. ⑦は、学習に使わなかった最後の 4 件で、予測と、人の動きを比べる (開ループ)。
-  - 学習は、ACT (`lerobot-train --policy.type=act`)。入力は、手首・前面カメラと関節の実測、出力は、関節の指令 (チャンク 100 = 約 3.3 秒)。`effort.*` は入らない。Mac で小さく試すときは、`pixi.toml` に `accelerate` を足してある。
+  - 学習は、ACT (`lerobot-train --policy.type=act`)。入力は、手首・前面カメラと関節の実測、出力は、関節の指令 (チャンク 50 = 約 1.7 秒、0.33 秒ごとに再計画)。`effort.*` は入らない。Mac で小さく試すときは、`pixi.toml` に `accelerate` を足してある。
 - **全体の可視化**: `mise run plot-episodes` で、`output/episodes_view.html` を作ります (`open output/episodes_view.html`)。人とロボットをラベルで分け、各関節の時系列 (位置・電流・負荷)、腕の図、エピソードの個別選択 (クリックで表示/非表示、Shift+クリックでそのエピソードだけ)、グループごとの平均±標準偏差、時間の正規化を切り替えられます。1 エピソードの画像は、`view_episode.py` で見ます。
 
 ### 設定 (`config.json`)
