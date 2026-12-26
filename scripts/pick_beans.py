@@ -27,14 +27,14 @@ LAT_MIN = 1.7           # 左右の豆までの距離 (直径の何倍) の下�
 APPROACH_Z = 0.041      # 掴み始めの手先の高さ (豆の中心の約 7cm 上)
 
 
-def candidates(g: wg.WristGrasp, tip: dict, pan: float):
+def candidates(g: wg.WristGrasp, tip: dict, pan: float, free_min: float = FREE_MIN, lat_min: float = LAT_MIN):
     color = g.capture()
     dz = wg.bean_center_z() - tip["z"]
     s = float(np.hypot(*(g.geo.project((0.0, -0.001, dz)) - g.geo.project((0.0, 0.0, dz)))))
     ax, ay = g.geo.project((0.0, 0.0, dz))
     out = []
     for b in beans.all_beans(color, diam_px=s * wg.BEAN_MM * 0.8):
-        if b.free < FREE_MIN or b.lat_free < LAT_MIN or not (0.35 * wg.BEAN_MM * s <= b.diameter_px <= 1.3 * wg.BEAN_MM * s):
+        if b.free < free_min or b.lat_free < lat_min or not (0.35 * wg.BEAN_MM * s <= b.diameter_px <= 1.3 * wg.BEAN_MM * s):
             continue
         if b.y > 190 or b.y < 25 or b.x < 20 or b.x > 620:   # 画像の端 (皿の縁の外へ出る) は選ばない
             continue
@@ -50,6 +50,8 @@ def main() -> None:
     ap.add_argument("--allow-motion", action="store_true")
     ap.add_argument("-n", type=int, default=3, help="試す回数")
     ap.add_argument("--search", nargs=3, type=float, default=(0.20, 0.06, 0.05), metavar=("X", "Y", "Z"))
+    ap.add_argument("--free-min", type=float, default=FREE_MIN, help="周りの豆までの距離 (直径の何倍) の下限。大きいほど、孤立した豆だけを選ぶ。孤立した豆だけなら、約 8 割成功 (3.0)、緩めると、約 3 割 (既定 1.2)")
+    ap.add_argument("--lat-min", type=float, default=LAT_MIN, help="左右の豆までの距離 (直径の何倍) の下限")
     ap.add_argument("--record", action="store_true", help="1 粒ごとに、学習用の記録 (30fps の画像、関節、電流、指令、結果) を output/episodes/ に残す")
     ap.add_argument("--drop-here", action="store_true", help="いまの手先の (x, y) を、放す位置にする (皿の上へ、先に手で動かしておく)。--drop の z は使う")
     ap.add_argument("--drop", nargs=3, type=float, default=(0.203, -0.16, 0.02), metavar=("X", "Y", "Z"))
@@ -79,7 +81,7 @@ def main() -> None:
                     arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
                 q = arm.measured()
                 tip = kin.pose_of(q)
-                cands = candidates(g, tip, q["shoulder_pan"])
+                cands = candidates(g, tip, q["shoulder_pan"], args.free_min, args.lat_min)
                 cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
             if not cands:
                 print("孤立した大豆が見つかりません。終了します")
