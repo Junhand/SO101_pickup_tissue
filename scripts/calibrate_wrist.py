@@ -31,6 +31,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--allow-motion", action="store_true")
     ap.add_argument("--pixel", nargs=2, type=float, required=True, metavar=("U", "V"))
+    ap.add_argument("--tip", nargs=2, type=float, metavar=("U", "V"),
+                    help="ピンセットの先端 (開いた 2 本の先端の中点) の画素。省略時は、保存済みの値。カメラやピンセットが動いたときは、画像で測って指定する")
     args = ap.parse_args()
     if not args.allow_motion:
         ap.error("--allow-motion を付けてください (腕が動きます)")
@@ -65,7 +67,11 @@ def main() -> None:
     (config.DATA / "wrist_calibration_data.json").write_text(json.dumps(rows, indent=1))
     if len(obs) < 6:
         raise SystemExit("❌ 観測が足りません (6 以上)")
-    g, res, bean = geo.fit(obs, bean_z)
+    base = geo.Geometry.load()
+    if args.tip:
+        base.tip_u, base.tip_v = args.tip
+    print(f"先端の画素: ({base.tip_u:.1f}, {base.tip_v:.1f})")
+    g, res, bean = geo.fit(obs, bean_z, base=base)
     print(f"\n結果: カメラの傾き {np.degrees(g.alpha):.1f}° / 回転 {np.degrees(g.beta):.1f}° / 先端の奥行き {g.zt * 100:.1f}cm / "
           f"大豆の位置 x={bean[0]:.4f} y={bean[1]:.4f}")
     print(f"残差 (画素): 平均 {np.abs(res).mean():.1f} / 最大 {np.abs(res).max():.1f}")
