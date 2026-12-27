@@ -59,11 +59,27 @@ def load(d: Path) -> dict | None:
             "wrist": (tw, sw), "front": (tf, sf)}
 
 
+def grasp_target(ep: dict) -> tuple[float, float] | None:
+    """掴んだ豆の位置 (土台座標 x, y) = グリッパーを閉じた瞬間の、手先の位置。指令のグリッパーが、一度開いてから、最小値 + 2.5 を、初めて下回る時刻。"""
+    from tissue_pickup.robot import kinematics as kin
+    g = ep["act"][:, 5]
+    opened = np.nonzero(g > g.min() + 5.0)[0]          # 閉じた状態で始まるデモがあるので、一度開いてから、初めて閉じた瞬間にする
+    if len(opened) == 0:
+        return None
+    below = np.nonzero(g[opened[0]:] < g.min() + 2.5)[0]
+    if len(below) == 0:
+        return None
+    t = ep["t_act"][opened[0] + below[0]]
+    q = interp(np.array([t]), ep["t_state"], ep["state"])[0]
+    p = kin.pose_of(dict(zip(kin.ARM_JOINTS, q[:5])))
+    return float(p["x"]), float(p["y"])
+
+
 def interp(t: np.ndarray, tt: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.stack([np.interp(t, tt, v[:, i]) for i in range(v.shape[1])], axis=1)
 
 
-def frames_of(ep: dict, fps: int):
+def frames_of(ep: dict, fps: int, goal: bool = False):
     """各コマ (時刻、画像 2 枚、状態、指令、電流、負荷)。範囲は、全データが揃う区間。"""
     t0 = max(ep["wrist"][0][0], ep["front"][0][0], ep["t_state"][0], ep["t_act"][0])
     t1 = min(ep["wrist"][0][-1], ep["front"][0][-1], ep["t_state"][-1], ep["t_act"][-1])
@@ -74,12 +90,19 @@ def frames_of(ep: dict, fps: int):
     state, act = interp(t, ep["t_state"], ep["state"]), interp(t, ep["t_act"], ep["act"])
     ni = np.clip(np.searchsorted(ep["t_state"], t), 0, len(ep["t_state"]) - 1)
     d = ep["dir"]
+    if goal:
+        from tissue_pickup.robot import kinematics as kin
+        tx, ty = ep["target"]
     for k in range(n):
         w = cv2.imread(str(d / "gemini" / f"{ep['wrist'][1][iw[k]]:07d}.jpg"))
         f = cv2.imread(str(d / "d435" / f"{ep['front'][1][jf[k]]:07d}.jpg"))
         if w is None or f is None:
             continue
-        yield {"observation.images.wrist": cv2.cvtColor(w, cv2.COLOR_BGR2RGB), "observation.images.front": cv2.cvtColor(f, cv2.COLOR_BGR2RGB),
+        extra = {}
+        if goal:                                  # 目標の豆 − いまの手先 (土台座標の x, y。メートル)
+            p = kin.pose_of(dict(zip(kin.ARM_JOINTS, state[k][:5])))
+            extra["observation.environment_state"] = np.array([tx - p["x"], ty - p["y"]], np.float32)
+        yield {**extra, "observation.images.wrist": cv2.cvtColor(w, cv2.COLOR_BGR2RGB), "observation.images.front": cv2.cvtColor(f, cv2.COLOR_BGR2RGB),
                "observation.state": state[k].astype(np.float32), "action": act[k].astype(np.float32),
                "effort.current": ep["cur"][ni[k]].astype(np.float32), "effort.load": ep["load"][ni[k]].astype(np.float32),
                "task": TASK}
@@ -94,6 +117,7 @@ def main() -> None:
     ap.add_argument("--operator", choices=["human", "robot", "all"], default="human")
     ap.add_argument("--include-failures", action="store_true")
     ap.add_argument("--since", default="", help="この名前 (日時) 以降のエピソードだけ (例 20261226_085000)。ロボットの記録は、露出の固定後が揃っている")
+    ap.add_argument("--goal", action="store_true", help="目標の豆の位置 (掴んだ豆 − いまの手先、x と y [m]) を、observation.environment_state として足す。ACT は、これも入力に使う")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()
@@ -118,6 +142,12 @@ def main() -> None:
         if not e["meta"].get("success") and not args.include_failures:
             continue
         e["operator"] = op
+        if args.goal:
+            e["target"] = grasp_target(e)
+            if e["target"] is None:
+                continue
+            bx = e["meta"].get("bean_xy")
+            print(f"  目標 {d.name}: x={e['target'][0]:.3f} y={e['target'][1]:.3f}" + (f" (台本が選んだ豆 {bx[0]:.3f},{bx[1]:.3f} との差 {1000 * np.hypot(e['target'][0] - bx[0], e['target'][1] - bx[1]):.0f}mm)" if bx else ""))
         eps.append(e)
     if args.limit:
         eps = eps[:args.limit]
@@ -127,11 +157,13 @@ def main() -> None:
     vec = lambda: {"dtype": "float32", "shape": (6,), "names": JOINTS}
     features = {"observation.images.wrist": img, "observation.images.front": dict(img), "observation.state": vec(), "action": vec(),
                 "effort.current": vec(), "effort.load": vec()}
+    if args.goal:
+        features["observation.environment_state"] = {"dtype": "float32", "shape": (2,), "names": ["dx", "dy"]}
     ds = LeRobotDataset.create(args.repo_id, args.fps, features, root=out, robot_type="so101_follower", use_videos=True)
     src, total = [], 0
     for i, e in enumerate(eps):
         n = 0
-        for fr in frames_of(e, args.fps):
+        for fr in frames_of(e, args.fps, args.goal):
             ds.add_frame(fr)
             n += 1
         ds.save_episode()

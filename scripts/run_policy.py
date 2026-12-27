@@ -61,11 +61,21 @@ def read_camera(name: str) -> torch.Tensor:
     return torch.from_numpy(np.ascontiguousarray(bgr[..., ::-1])).permute(2, 0, 1).float() / 255.0     # RGB, CHW, 0〜1
 
 
+GOAL = {"xy": None, "needed": False}      # 目標の豆 (閉じる瞬間の手先の x, y [m])。入力に observation.environment_state があるモデルが使う
+GOAL_OFFSET = (0.0033, -0.0095)           # 台本が検出した豆の位置 → 閉じる瞬間の手先の位置 (台本の成功 11 件の実測の平均。y は ±3mm、x は ±9mm)
+
+
 def observe(arm: arm_control.Arm, pool: ThreadPoolExecutor) -> dict:
     fw, ff = pool.submit(read_camera, "gemini"), pool.submit(read_camera, "d435")     # 2 台を並行して取る
     q = arm.measured()
     state = torch.tensor([q[j] for j in JOINTS], dtype=torch.float32)
-    return {"observation.state": state, "observation.images.wrist": fw.result(), "observation.images.front": ff.result()}
+    out = {"observation.state": state, "observation.images.wrist": fw.result(), "observation.images.front": ff.result()}
+    if GOAL["needed"]:
+        from tissue_pickup.robot import kinematics as kin
+        t = kin.pose_of({j: q[j] for j in kin.ARM_JOINTS})
+        gx, gy = GOAL["xy"]
+        out["observation.environment_state"] = torch.tensor([gx - t["x"], gy - t["y"]], dtype=torch.float32)     # 目標 − いまの手先
+    return out
 
 
 def read_key() -> str | None:
@@ -79,7 +89,7 @@ def clamp_step(cmd: np.ndarray, prev: np.ndarray, max_arm: float, max_grip: floa
     return prev + np.clip(cmd - prev, -lim, lim)
 
 
-def go_near_bean(arm) -> None:
+def go_near_bean(arm, z: float = 0.028) -> None:
     """手首カメラで、孤立した大豆を探し、その真上 (豆の中心から約 4cm 上) へ手先を動かす。"""
     import math
     import pick_beans
@@ -95,8 +105,10 @@ def go_near_bean(arm) -> None:
         raise SystemExit("大豆が見つかりません")
     _, b, x, y = cands[0]
     print(f"▶ 豆の真上へ動かします: x={x:.3f} y={y:.3f} (画素 {b.x:.0f},{b.y:.0f})")
+    GOAL["xy"] = (x + GOAL_OFFSET[0], y + GOAL_OFFSET[1])
     with arm.travel():
-        arm.move_tip(x, y, pick_beans.APPROACH_Z, wg.PITCH, 0.0)
+        arm.move_tip(x, y, 0.041, wg.PITCH, 0.0)      # まず、いつもの接近の高さ
+        arm.move_tip(x, y, z, wg.PITCH, 0.0)
     arm.set_gripper(START["gripper"])               # デモと同じ開き
 
 
@@ -166,6 +178,8 @@ def main() -> None:
     ap.add_argument("--start", choices=["workspace", "current"], default="workspace",
                     help="試行の前に、デモの開始姿勢 (作業姿勢) へ動かす (既定)。current は、いまの姿勢から始める")
     ap.add_argument("--near-bean", action="store_true", help="試行の前に、手首カメラで大豆を探し、その真上 (約 4cm) へ動かしてから、モデルに任せる (豆の近くから始めたときの動きを見る)")
+    ap.add_argument("--near-z", type=float, default=0.028, help="--near-bean で、手先を置く高さ [m] (床からの z。既定 2.8cm。低いほど、豆に近い)")
+    ap.add_argument("--goal-xy", nargs=2, type=float, metavar=("X", "Y"), help="目標の豆の位置を、直接指定する (土台座標 [m]、閉じる瞬間の手先の位置)。目標つきのモデルだけ")
     ap.add_argument("--start-only", action="store_true", help="開始姿勢へ動かすだけで終了する (姿勢の確認用。--allow-motion が必要)")
     ap.add_argument("--dry-run", action="store_true", help="予測だけを表示して、腕は動かさない")
     ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (--dry-run でないときに必須)")
@@ -179,6 +193,14 @@ def main() -> None:
     print(f"モデルを読み込みます: {args.model} (device={device})")
     policy, pre, post = load_policy(args.model, device)
     c = policy.config
+    GOAL["needed"] = "observation.environment_state" in c.input_features
+    if GOAL["needed"]:
+        if args.goal_xy:
+            GOAL["xy"] = tuple(args.goal_xy)
+        elif not args.near_bean:
+            ap.error("このモデルは、目標の豆の位置を入力に使います。--near-bean (台本が豆を選ぶ) か、--goal-xy X Y を指定してください")
+        else:
+            GOAL["xy"] = (0.0, 0.0)      # 試行ごとに、--near-bean が決める
     print(f"チャンク {c.chunk_size} / 実行 {args.exec_steps or c.n_action_steps} / 入力 {list(c.input_features)}")
     connection.quiet_client_log()
     arm = arm_control.Arm(connection.connect(config.remote_ip(args.remote_ip)))
@@ -202,7 +224,7 @@ def main() -> None:
             if k == "q":
                 break
             if args.near_bean and not args.dry_run:
-                go_near_bean(arm)
+                go_near_bean(arm, args.near_z)
             elif args.start == "workspace" and not args.dry_run:
                 go_to_start(arm)
             policy.reset()

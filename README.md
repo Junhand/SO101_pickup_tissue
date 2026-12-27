@@ -640,6 +640,11 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
     - **ステップ数で見積もる**: 必要な CU ≈ (残りのステップ数 ÷ 秒あたりのステップ数 ÷ 3600) × CU / 時間。例: A100 で 70,000 ステップ ≈ 5.3 時間 ≈ 28 CU。
     - **切り替え**: 途中で GPU を変えても、⑤は、Hub のチェックポイントから、続きから再開する (①→③→④→⑤)。④のバッチは、`OVERRIDE` (既定 32) で固定されるので、GPU を変えても、学習の条件は変わらない。
     - 参考 (第三者の実測・解説で、公式ではない): [G4 の消費は、約 10 CU / 時間](https://news.sulat.com/2026/11/22/google-ai-ultra-colab-credits/)、[Colab の GPU と料金の解説](https://fastero.com/blog/google-colab-gpu)、[G4 (RTX PRO 6000) の仕様](https://cloud.google.com/blog/products/compute/introducing-g4-vm-with-nvidia-rtx-pro-6000)。確実な値は、Colab の画面の「リソースを表示」で、消費の速さを確かめる。
+- **目標の豆を指定する学習 (`--goal`)**: 山の中の、どの豆を掴むか、モデルが決められないため、目標の豆の位置を、入力に足す。
+  - `mise run to-lerobot -- --goal --out data/lerobot/soybean_human_goal` (ロボットも同様に `--operator robot --since 20261226_085000`)。入力に、`observation.environment_state` (2 次元 = 目標の豆 − いまの手先、土台座標の x, y [m]) が足される。ACT は、これを、別の入力 (ENV) として読む。
+  - 目標 = **グリッパーを、一度開いてから、初めて閉じた瞬間の、手先の位置** (関節から計算)。人のデモにも、ロボットにも、同じ方法で付けられる。台本のデータで、台本が選んだ豆の位置と比べると、手先は、豆より、(x +3±9mm、y −9.5±3mm) ずれていた (ピンセットの閉じ点のため)。
+  - 送る: `mise run push-dataset -- --repo-id Junhand/soybean_human_goal --root data/lerobot/soybean_human_goal` (ロボットも同様)。Colab は、③の `GOAL = True` で、これを読み、モデル名に `_goal` が付く (`act_soybean_c50_n10_mix_goal`)。
+  - 実機: `run-policy --near-bean` が、台本の検出で豆を選び、目標を (検出 + 上のずれで) 渡す。直接指定は `--goal-xy X Y`。目標つきのモデルを、`--near-bean` なしで動かすと、エラーになる。`--near-z` で、開始の高さ (既定 2.8cm) を変えられる。
 - **学習したモデルを、実機で動かす** (`run-policy`):
   1. モデルを取る: `mise exec -- pixi run hf download Junhand/act_soybean_c50_n10_mix --local-dir models/act_soybean_c50_n10_mix` (学習が終わった完成版は、リポジトリの直下。途中のチェックポイントは、`checkpoints/030000/pretrained_model/`)。
   2. Pi のセンサー配信を、**学習のデータと同じ条件** (30fps、カラーのみ、露出固定) で起動し、ホストも起動する。腕は、学習のデモの開始姿勢 (畳んだ姿勢 `rest`) にする。
