@@ -643,7 +643,9 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
 - **目標の豆を指定する学習 (`--goal`)**: 山の中の、どの豆を掴むか、モデルが決められないため、目標の豆の位置を、入力に足す。
   - `mise run to-lerobot -- --goal --out data/lerobot/soybean_human_goal` (ロボットも同様に `--operator robot --since 20261226_085000`)。入力に、`observation.environment_state` (2 次元 = 目標の豆 − いまの手先、土台座標の x, y [m]) が足される。ACT は、これを、別の入力 (ENV) として読む。
   - 目標 = **グリッパーを、一度開いてから、初めて閉じた瞬間の、手先の位置** (関節から計算)。人のデモにも、ロボットにも、同じ方法で付けられる。台本のデータで、台本が選んだ豆の位置と比べると、手先は、豆より、(x +3±9mm、y −9.5±3mm) ずれていた (ピンセットの閉じ点のため)。
-  - 送る: `mise run push-dataset -- --repo-id Junhand/soybean_human_goal --root data/lerobot/soybean_human_goal` (ロボットも同様)。Colab は、③の `GOAL = True` で、これを読み、モデル名に `_goal` が付く (`act_soybean_c50_n10_mix_goal`)。
+  - **画像にも印を描く (`--mark`)**: 数字だけだと、画像の中の、どの豆かが、モデルに伝わりにくい。`to-lerobot --mark` は、手首カメラの画像に、目標の豆の位置へ、**青い輪**を描く ([tissue_pickup/vision/wrist_mark.py](tissue_pickup/vision/wrist_mark.py))。画素は、関節角 (手先の向きを含む) と、手首カメラの校正 (`data/wrist_geometry.json`) から、毎コマ計算する。姿勢 (高さ・向き・pan・roll) が変わっても、同じ豆の上に乗り続けることを、ロボットと人のデモで確認した。`--mark` は `--goal` を含む。データセット名は `soybean_human_mark` / `soybean_robot_mark`。
+  - 推論 (`run-policy`) は、目標つきのモデルなら、学習と同じ印を、毎回、描く。描かないときは `--no-mark` (印なしの `_goal` で学習したモデル用)。カメラを動かしたら、`calibrate-wrist` で、校正し直す (印の位置も、ずれる)。
+  - 送る: `mise run push-dataset -- --repo-id Junhand/soybean_human_goal --root data/lerobot/soybean_human_goal` (ロボットも同様)。Colab は、③の `GOAL = True` で、印つき (`_mark`) を読み、モデル名に `_mark` が付く (`act_soybean_c50_n10_mix_mark`)。
   - 実機: `run-policy --near-bean` が、台本の検出で豆を選び、目標を (検出 + 上のずれで) 渡す。直接指定は `--goal-xy X Y`。目標つきのモデルを、`--near-bean` なしで動かすと、エラーになる。`--near-z` で、開始の高さ (既定 2.8cm) を変えられる。
 - **学習したモデルを、実機で動かす** (`run-policy`):
   1. モデルを取る: `mise exec -- pixi run hf download Junhand/act_soybean_c50_n10_mix --local-dir models/act_soybean_c50_n10_mix` (学習が終わった完成版は、リポジトリの直下。途中のチェックポイントは、`checkpoints/030000/pretrained_model/`)。

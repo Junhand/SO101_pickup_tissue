@@ -65,6 +65,9 @@ GOAL = {"xy": None, "needed": False}      # 目標の豆 (閉じる瞬間の手�
 GOAL_OFFSET = (0.0033, -0.0095)           # 台本が検出した豆の位置 → 閉じる瞬間の手先の位置 (台本の成功 11 件の実測の平均。y は ±3mm、x は ±9mm)
 
 
+MARK = {"on": False, "marker": None, "z": 0.0}      # 学習データが、印つき (to-lerobot --mark) のとき、推論でも、同じ印を描く
+
+
 def observe(arm: arm_control.Arm, pool: ThreadPoolExecutor) -> dict:
     fw, ff = pool.submit(read_camera, "gemini"), pool.submit(read_camera, "d435")     # 2 台を並行して取る
     q = arm.measured()
@@ -74,6 +77,11 @@ def observe(arm: arm_control.Arm, pool: ThreadPoolExecutor) -> dict:
         from tissue_pickup.robot import kinematics as kin
         t = kin.pose_of({j: q[j] for j in kin.ARM_JOINTS})
         gx, gy = GOAL["xy"]
+        if MARK["on"]:
+            from tissue_pickup.vision import wrist_mark
+            img = (out["observation.images.wrist"].permute(1, 2, 0).numpy() * 255).astype(np.uint8)      # RGB
+            img = wrist_mark.draw_mark(img, MARK["marker"], {j: q[j] for j in kin.ARM_JOINTS}, GOAL["xy"], MARK["z"])
+            out["observation.images.wrist"] = torch.from_numpy(np.ascontiguousarray(img)).permute(2, 0, 1).float() / 255.0
         out["observation.environment_state"] = torch.tensor([gx - t["x"], gy - t["y"]], dtype=torch.float32)     # 目標 − いまの手先
     return out
 
@@ -180,6 +188,7 @@ def main() -> None:
     ap.add_argument("--near-bean", action="store_true", help="試行の前に、手首カメラで大豆を探し、その真上 (約 4cm) へ動かしてから、モデルに任せる (豆の近くから始めたときの動きを見る)")
     ap.add_argument("--near-z", type=float, default=0.028, help="--near-bean で、手先を置く高さ [m] (床からの z。既定 2.8cm。低いほど、豆に近い)")
     ap.add_argument("--goal-xy", nargs=2, type=float, metavar=("X", "Y"), help="目標の豆の位置を、直接指定する (土台座標 [m]、閉じる瞬間の手先の位置)。目標つきのモデルだけ")
+    ap.add_argument("--no-mark", action="store_true", help="目標つきのモデルでも、手首の画像に印を描かない (印なしのデータ _goal で学習したモデル用)")
     ap.add_argument("--start-only", action="store_true", help="開始姿勢へ動かすだけで終了する (姿勢の確認用。--allow-motion が必要)")
     ap.add_argument("--dry-run", action="store_true", help="予測だけを表示して、腕は動かさない")
     ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (--dry-run でないときに必須)")
@@ -201,6 +210,10 @@ def main() -> None:
             ap.error("このモデルは、目標の豆の位置を入力に使います。--near-bean (台本が豆を選ぶ) か、--goal-xy X Y を指定してください")
         else:
             GOAL["xy"] = (0.0, 0.0)      # 試行ごとに、--near-bean が決める
+    if GOAL["needed"] and not args.no_mark:
+        from tissue_pickup.picking import wrist_grasp as wg
+        from tissue_pickup.vision import wrist_mark
+        MARK.update(on=True, marker=wrist_mark.WristMarker(), z=wg.bean_center_z())
     print(f"チャンク {c.chunk_size} / 実行 {args.exec_steps or c.n_action_steps} / 入力 {list(c.input_features)}")
     connection.quiet_client_log()
     arm = arm_control.Arm(connection.connect(config.remote_ip(args.remote_ip)))

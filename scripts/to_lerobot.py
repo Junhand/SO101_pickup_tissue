@@ -79,7 +79,7 @@ def interp(t: np.ndarray, tt: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.stack([np.interp(t, tt, v[:, i]) for i in range(v.shape[1])], axis=1)
 
 
-def frames_of(ep: dict, fps: int, goal: bool = False):
+def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False):
     """各コマ (時刻、画像 2 枚、状態、指令、電流、負荷)。範囲は、全データが揃う区間。"""
     t0 = max(ep["wrist"][0][0], ep["front"][0][0], ep["t_state"][0], ep["t_act"][0])
     t1 = min(ep["wrist"][0][-1], ep["front"][0][-1], ep["t_state"][-1], ep["t_act"][-1])
@@ -93,6 +93,10 @@ def frames_of(ep: dict, fps: int, goal: bool = False):
     if goal:
         from tissue_pickup.robot import kinematics as kin
         tx, ty = ep["target"]
+    if mark:
+        from tissue_pickup.picking import wrist_grasp as wg
+        from tissue_pickup.vision import wrist_mark
+        marker, zb = wrist_mark.WristMarker(), wg.bean_center_z()
     for k in range(n):
         w = cv2.imread(str(d / "gemini" / f"{ep['wrist'][1][iw[k]]:07d}.jpg"))
         f = cv2.imread(str(d / "d435" / f"{ep['front'][1][jf[k]]:07d}.jpg"))
@@ -102,7 +106,10 @@ def frames_of(ep: dict, fps: int, goal: bool = False):
         if goal:                                  # 目標の豆 − いまの手先 (土台座標の x, y。メートル)
             p = kin.pose_of(dict(zip(kin.ARM_JOINTS, state[k][:5])))
             extra["observation.environment_state"] = np.array([tx - p["x"], ty - p["y"]], np.float32)
-        yield {**extra, "observation.images.wrist": cv2.cvtColor(w, cv2.COLOR_BGR2RGB), "observation.images.front": cv2.cvtColor(f, cv2.COLOR_BGR2RGB),
+        w_rgb = cv2.cvtColor(w, cv2.COLOR_BGR2RGB)
+        if mark:                                   # 目標の豆に、印 (青い輪) を描く。いまの関節の実測から、画素を計算する
+            w_rgb = wrist_mark.draw_mark(w_rgb, marker, dict(zip(kin.ARM_JOINTS, state[k][:5])), (tx, ty), zb)
+        yield {**extra, "observation.images.wrist": w_rgb, "observation.images.front": cv2.cvtColor(f, cv2.COLOR_BGR2RGB),
                "observation.state": state[k].astype(np.float32), "action": act[k].astype(np.float32),
                "effort.current": ep["cur"][ni[k]].astype(np.float32), "effort.load": ep["load"][ni[k]].astype(np.float32),
                "task": TASK}
@@ -118,9 +125,11 @@ def main() -> None:
     ap.add_argument("--include-failures", action="store_true")
     ap.add_argument("--since", default="", help="この名前 (日時) 以降のエピソードだけ (例 20261226_085000)。ロボットの記録は、露出の固定後が揃っている")
     ap.add_argument("--goal", action="store_true", help="目標の豆の位置 (掴んだ豆 − いまの手先、x と y [m]) を、observation.environment_state として足す。ACT は、これも入力に使う")
+    ap.add_argument("--mark", action="store_true", help="手首カメラの画像に、目標の豆の印 (青い輪) を描く (--goal を含む)。画像から、どの豆かが分かる")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()
+    args.goal = args.goal or args.mark
 
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
@@ -163,7 +172,7 @@ def main() -> None:
     src, total = [], 0
     for i, e in enumerate(eps):
         n = 0
-        for fr in frames_of(e, args.fps, args.goal):
+        for fr in frames_of(e, args.fps, args.goal, args.mark):
             ds.add_frame(fr)
             n += 1
         ds.save_episode()
