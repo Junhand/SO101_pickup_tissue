@@ -67,7 +67,20 @@ class Viewer:
         import cv2
         if self.img is not None:
             cv2.imshow("wrist (blue ring = target bean)", self.img)
-        cv2.waitKey(1)
+        k = cv2.waitKey(1)
+        return chr(k & 0xFF) if k != -1 and (k & 0xFF) < 128 else ""
+
+    def nudge(self, du: float, dv: float) -> None:
+        """円を、画像の上で (du, dv) 画素だけ動かす (目標の世界の位置を、そのぶん直す)。a=左 d=右 w=上 x=下。"""
+        import numpy as _np
+        if self.goal is None or self.q is None:
+            return
+        gx, gy = self.goal
+        P = lambda x, y: _np.array(self.marker.project(self.q, _np.array([x, y, self.z]))[:2])
+        e = 0.002
+        J = _np.stack([(P(gx + e, gy) - P(gx, gy)) / e, (P(gx, gy + e) - P(gx, gy)) / e], axis=1)     # 世界 (x, y) → 画素
+        d = _np.linalg.solve(J, _np.array([du, dv]))
+        self.goal = (gx + float(d[0]), gy + float(d[1]))
 
 
 def pick_target(arm, free_min: float, lat_min: float, near_z: float, tried: list):
@@ -86,11 +99,12 @@ def pick_target(arm, free_min: float, lat_min: float, near_z: float, tried: list
         return None
     _, b, x, y = cands[0]
     from tissue_pickup.vision.wrist_mark import DETECT_TO_BEAN
+    raw = (x, y)
     x, y = x + DETECT_TO_BEAN[0], y + DETECT_TO_BEAN[1]          # 検出のずれを直して、豆の位置にする
     with arm.travel():
         arm.move_tip(x, y, pick_beans.APPROACH_Z, wg.PITCH, 0.0)
         arm.move_tip(x, y, near_z, wg.PITCH, 0.0)
-    return x, y, (round(b.x), round(b.y)), round(b.free, 2)
+    return x, y, (round(b.x), round(b.y)), round(b.free, 2), raw
 
 
 def main() -> None:
@@ -147,7 +161,10 @@ def main() -> None:
                 tick_n += 1
                 if tick_n % 3 == 0:                                 # 約 10Hz で、実測の姿勢を、表示に渡す
                     viewer.q = {j: v for j, v in arm.measured().items() if j in joints}
-                viewer.show()
+                vk = viewer.show()
+                if vk in "adwx" and vk and target is not None:
+                    viewer.nudge({"a": -6, "d": 6}.get(vk, 0), {"w": -6, "x": 6}.get(vk, 0))
+                    target = (viewer.goal[0], viewer.goal[1], target[2], target[3], target[4])
             cmd, grip = leader_cmd()
             ok = True
             if last is not None and np.max(np.abs(cmd - last)) > MAX_JUMP_DEG:
@@ -171,14 +188,17 @@ def main() -> None:
                 if r is None:
                     print("豆が見つかりません (皿の上の豆を確認してください)")
                 else:
-                    x, y, px, free = r
-                    target = (x, y, px, free)
+                    x, y, px, free, raw = r
+                    target = (x, y, px, free, raw)
                     tried.append((x, y))
                     viewer.goal, viewer.q = (x, y), arm.measured()
                     print(f"選んだ豆: x={x:.3f} y={y:.3f} (画素 {px})。青い輪が、その豆です。リーダーを、ロボットの姿勢に合わせてください")
                     while True:                                     # リーダーをロボットに合わせるまで、追従しない
                         viewer.q = arm.measured()
-                        viewer.show()
+                        vk = viewer.show()
+                        if vk and vk in "adwx":
+                            viewer.nudge({"a": -6, "d": 6}.get(vk, 0), {"w": -6, "x": 6}.get(vk, 0))
+                            target = (viewer.goal[0], viewer.goal[1], target[2], target[3], target[4])
                         diff = {j: round(float(l - m), 1) for j, l, m in zip(joints, leader_cmd()[0], arm._vec(arm.measured())) if abs(l - m) > MAX_START_DIFF_DEG}
                         if not diff:
                             break
@@ -186,12 +206,12 @@ def main() -> None:
                         time.sleep(0.2)
                     arm.integ = np.zeros(len(joints))
                     last = None
-                    print("\n合いました。輪に合わせて掴めるように、位置を決めて、s で記録を始めます")
+                    print("\n合いました。輪が豆からずれていたら、画面のウィンドウ上で a (左) d (右) w (上) x (下) を押して、輪を豆に合わせてください。s で記録を始めます")
             elif key == "s" and not recording_now:
                 if args.mark and target is None:
                     print("先に n で、豆を選んでください")
                     continue
-                meta = {"goal_xy": [round(target[0], 4), round(target[1], 4)], "goal_px": list(target[2]), "free": target[3]} if args.mark else {}
+                meta = {"goal_xy": [round(target[0], 4), round(target[1], 4)], "goal_px": list(target[2]), "free": target[3], "detect_xy": [round(target[4][0], 4), round(target[4][1], 4)]} if args.mark else {}
                 name = ep.start(args.label, operator="human", **meta)
                 recording_now, t_start = True, time.perf_counter()
                 print(f"🔴 記録開始: {name}")
