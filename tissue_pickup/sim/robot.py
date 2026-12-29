@@ -68,7 +68,7 @@ class SimRobot:
         self._cmds: list[tuple[float, np.ndarray, float]] = [(-1e9, np.radians([q0[j] for j in kin.ARM_JOINTS]), float(cfg.gripper_empty_closed))]
         self.data.ctrl[:] = self._cmds[0][1]
         self.held: int | None = None          # つかんでいる豆の番号
-        self.held_offset = np.zeros(2)
+        self.held_across = self.held_along = 0.0   # つかんだ豆の、爪の間・先の向きの位置 (手先から)
         self._prev_g = self.gripper
         self.top = config.FLOOR_Z + wg.SURFACE_H
         self._marker = WristMarker()
@@ -82,6 +82,12 @@ class SimRobot:
         self.last_grasp_xy: tuple[float, float] | None = None
         hand = cv2.imread(str(config.ROOT / "assets" / "sim_hand.png"), cv2.IMREAD_UNCHANGED)
         self._hand = None if hand is None else (hand[..., :3], hand[..., 3] > 0)
+        self._tine_bgr = (150, 150, 155)
+        if hand is not None:                               # 動く脚 (右) の色を、実機の画像から (開いた状態の、脚の上の画素)
+            ys = np.arange(135, 195)
+            xs = np.interp(ys, [y for _, y in scene.HAND_LINES[1]], [x for x, _ in scene.HAND_LINES[1]]).round().astype(int)
+            px = hand[ys, xs, :3]
+            self._tine_bgr = tuple(int(v) for v in np.median(px, axis=0))
         self._place_beans()
 
     # ------------------------------------------------------------ 豆
@@ -122,16 +128,20 @@ class SimRobot:
                 if best is not None:
                     self.held = best
                     self.last_grasp_xy = (float(self.beans[best][0]), float(self.beans[best][1]))   # 真の豆の位置 (学習の目標)
-                    self.held_offset = np.array(self.beans[best][:2]) - tip[:2]
+                    d = np.array(self.beans[best][:2]) - tip[:2]
+                    along_s = float(np.clip(d @ along[:2], -0.004, 0.004))
+                    # 動く脚が閉じて、豆は、固定の脚に、寄る: 固定の脚 (-TINE_OPEN_HALF) から、豆の半径だけ、動く脚の側
+                    self.held_across, self.held_along = -scene.TINE_OPEN_HALF + scene.BEAN_AXES[1], along_s
         else:
+            across = self._jaw_axis_world(R)
+            along = np.array([-across[1], across[0], 0.0])
+            xy = tip[:2] + across[:2] * self.held_across + along[:2] * self.held_along
+            i = self.held
+            self.beans[i][:2] = [float(xy[0]), float(xy[1])]
             if g > RELEASE_G:
-                i = self.held
-                self.beans[i][:2] = [float(tip[0] + self.held_offset[0]), float(tip[1] + self.held_offset[1])]
                 self.model.geom(f"bean_{i}").pos[:] = [*self.beans[i][:2], self.top + scene.BEAN_AXES[2]]
                 self.held = None
             else:
-                i = self.held
-                self.beans[i][:2] = [float(tip[0] + self.held_offset[0]), float(tip[1] + self.held_offset[1])]
                 self.model.geom(f"bean_{i}").pos[:] = [*self.beans[i][:2], float(tip[2])]
 
     # ------------------------------------------------------------ 時間
@@ -199,12 +209,31 @@ class SimRobot:
     def tip(self) -> dict:
         return kin.pose_of({j: float(np.degrees(self.data.qpos[a])) for j, a in zip(kin.ARM_JOINTS, self.adr)})
 
+    def _gap(self) -> float:
+        """グリッパーの測定値 → 2 本の脚の隙間 [m] (空で閉じると 0、豆を挟むと豆の幅、全開で 13mm)。"""
+        return float(np.interp(self.gripper, [self.cfg.gripper_empty_closed, HOLD_GRIPPER, 12.0, 51.0], [0.0, 2 * scene.BEAN_AXES[1], 0.0095, 0.013]))
+
+    def _draw_moving_tine(self, img: np.ndarray) -> None:
+        """手首カメラの画像に、動く脚 (右) を描く。根元は固定で、先端が、隙間に応じて、固定の脚 (左) へ寄る。"""
+        gap = self._gap()
+        x_closed, x_open = 348.0, 376.0                    # 先端の画素 x: 閉じたとき (固定の脚に接する)、開いたとき (13mm)
+        x_tip = x_closed + (x_open - x_closed) * min(gap / 0.013, 1.0)
+        pts = []
+        for (x, y) in scene.HAND_LINES[1]:                 # 開いた形 (実機の画像から取った点)。根元 (y=332) は固定
+            k = (332.0 - y) / (332.0 - 125.0)
+            pts.append((x - (x_open - x_tip) * k, y))
+        poly = np.array(pts, np.float32).reshape(-1, 1, 2)
+        poly = np.round(poly).astype(np.int32)
+        cv2.polylines(img, [poly], False, tuple(int(c * 0.45) for c in self._tine_bgr), 8, cv2.LINE_AA)    # 縁 (暗い)
+        cv2.polylines(img, [poly], False, self._tine_bgr, 5, cv2.LINE_AA)
+
     def _set_tines(self) -> None:
         """ピンセットの動く側の脚を、グリッパーの開きに合わせて、固定側から離す (見た目だけ)。"""
         g = self.gripper
-        gap = float(np.interp(g, [self.cfg.gripper_empty_closed, HOLD_GRIPPER, 12.0, 51.0], [0.0, 0.0076, 0.0095, 0.013]))
-        c = self.model.geom("tine_move")
-        c.pos[:] = self._across_hand * gap + np.array([0.0, 0.0, -scene.TINE_LEN / 2])
+        gap = self._gap()
+        z = np.array([0.0, 0.0, -scene.TINE_LEN / 2])
+        self.model.geom("tine_fixed").pos[:] = self._across_hand * (-scene.TINE_OPEN_HALF) + z          # 固定の脚: 基準点の左
+        self.model.geom("tine_move").pos[:] = self._across_hand * (-scene.TINE_OPEN_HALF + gap) + z      # 動く脚: 固定の脚から、隙間だけ右
 
     def render_front(self) -> np.ndarray:
         """前面カメラ (D435) の画像 (BGR, 480x640)。"""
@@ -223,4 +252,5 @@ class SimRobot:
         img = cv2.cvtColor(self._renderer.render(), cv2.COLOR_RGB2BGR)
         if self._hand is not None:
             img[self._hand[1]] = self._hand[0][self._hand[1]]
+            self._draw_moving_tine(img)
         return img
