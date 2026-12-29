@@ -70,7 +70,7 @@ class Viewer:
         cv2.waitKey(1)
 
 
-def pick_target(arm, free_min: float, near_z: float, tried: list):
+def pick_target(arm, free_min: float, lat_min: float, near_z: float, tried: list):
     """ロボットが、自分で、豆を探して選び、その真上へ動く。選んだ豆の位置 (x, y) と画素を返す。"""
     import math
     import pick_beans
@@ -80,7 +80,7 @@ def pick_target(arm, free_min: float, near_z: float, tried: list):
     with arm.travel():
         arm.move_tip(0.20, 0.06, 0.05, wg.PITCH, 0.0)
     q = arm.measured()
-    cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], free_min, 1.7)
+    cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], free_min, lat_min)
     cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
     if not cands:
         return None
@@ -99,7 +99,8 @@ def main() -> None:
     ap.add_argument("--label", default="tele", help="エピソード名の頭")
     ap.add_argument("--mark", action="store_true", help="印つきのデモを撮る: n で、ロボットが豆を選んで、真上へ動く。手首カメラの映像に、青い輪 (掴む豆) を重ねて、画面に出す。輪に合わせて掴む")
     ap.add_argument("--near-z", type=float, default=0.028, help="--mark で、豆の上に置く手先の高さ [m]")
-    ap.add_argument("--free-min", type=float, default=1.2, help="--mark で、豆を選ぶときの、周りの豆までの距離の下限 (直径の何倍)")
+    ap.add_argument("--free-min", type=float, default=0.0, help="--mark で、豆を選ぶときの、周りの豆までの距離の下限 (直径の何倍)。既定 0 = 孤立を問わず、手先に一番近い豆")
+    ap.add_argument("--lat-min", type=float, default=0.0, help="--mark で、左右の豆までの距離の下限 (直径の何倍)")
     ap.add_argument("--no-fetch", action="store_true", help="Pi からのコピーをしない (後でまとめてコピーする)")
     args = ap.parse_args()
 
@@ -164,9 +165,9 @@ def main() -> None:
                     break
             elif key == "n" and args.mark and not recording_now:
                 print("豆を探して、選びます (ロボットが動きます)...")
-                r = pick_target(arm, args.free_min, args.near_z, tried)
+                r = pick_target(arm, args.free_min, args.lat_min, args.near_z, tried)
                 if r is None:
-                    print("孤立した豆が見つかりません。豆を足すか、--free-min を下げてください")
+                    print("豆が見つかりません (皿の上の豆を確認してください)")
                 else:
                     x, y, px, free = r
                     target = (x, y, px, free)
@@ -203,6 +204,8 @@ def main() -> None:
                 else:
                     d = ep.finish(key == "e", reason=None if key == "e" else "human_fail", duration_s=round(time.perf_counter() - t_start, 2))
                     count["ok" if key == "e" else "ng"] += 1
+                    if key == "e":
+                        tried.clear()                             # 運べた = その豆は無くなった。失敗なら、同じ豆を、続けて選ばない
                     print(f"保存: {d} ({'成功' if key == 'e' else '失敗'}、{time.perf_counter() - t_start:.1f} 秒)  成功 {count['ok']} / 失敗 {count['ng']}")
             time.sleep(max(1.0 / HZ - (time.perf_counter() - tick), 0.0))
     except KeyboardInterrupt:

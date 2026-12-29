@@ -97,8 +97,8 @@ def clamp_step(cmd: np.ndarray, prev: np.ndarray, max_arm: float, max_grip: floa
     return prev + np.clip(cmd - prev, -lim, lim)
 
 
-def go_near_bean(arm, z: float = 0.028) -> None:
-    """手首カメラで、孤立した大豆を探し、その真上 (豆の中心から約 4cm 上) へ手先を動かす。"""
+def go_near_bean(arm, z: float = 0.028, free_min: float = 0.0, lat_min: float = 0.0) -> None:
+    """手首カメラで、手先に一番近い豆 (孤立は問わない) を探し、その真上へ手先を動かす。"""
     import math
     import pick_beans
     from tissue_pickup.picking import wrist_grasp as wg
@@ -108,7 +108,7 @@ def go_near_bean(arm, z: float = 0.028) -> None:
     with arm.travel():
         arm.move_tip(0.20, 0.06, 0.05, wg.PITCH, 0.0)
     q = arm.measured()
-    cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], 1.2, 1.7)
+    cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], free_min, lat_min)
     if not cands:
         raise SystemExit("大豆が見つかりません")
     _, b, x, y = cands[0]
@@ -186,6 +186,8 @@ def main() -> None:
     ap.add_argument("--start", choices=["workspace", "current"], default="workspace",
                     help="試行の前に、デモの開始姿勢 (作業姿勢) へ動かす (既定)。current は、いまの姿勢から始める")
     ap.add_argument("--near-bean", action="store_true", help="試行の前に、手首カメラで大豆を探し、その真上 (約 4cm) へ動かしてから、モデルに任せる (豆の近くから始めたときの動きを見る)")
+    ap.add_argument("--free-min", type=float, default=0.0, help="--near-bean で、周りの豆までの距離の下限 (直径の何倍)。既定 0 = 孤立を問わず、手先に一番近い豆")
+    ap.add_argument("--lat-min", type=float, default=0.0, help="--near-bean で、左右の豆までの距離の下限")
     ap.add_argument("--near-z", type=float, default=0.028, help="--near-bean で、手先を置く高さ [m] (床からの z。既定 2.8cm。低いほど、豆に近い)")
     ap.add_argument("--goal-xy", nargs=2, type=float, metavar=("X", "Y"), help="目標の豆の位置を、直接指定する (土台座標 [m]、閉じる瞬間の手先の位置)。目標つきのモデルだけ")
     ap.add_argument("--no-mark", action="store_true", help="目標つきのモデルでも、手首の画像に印を描かない (印なしのデータ _goal で学習したモデル用)")
@@ -237,7 +239,7 @@ def main() -> None:
             if k == "q":
                 break
             if args.near_bean and not args.dry_run:
-                go_near_bean(arm, args.near_z)
+                go_near_bean(arm, args.near_z, args.free_min, args.lat_min)
             elif args.start == "workspace" and not args.dry_run:
                 go_to_start(arm)
             policy.reset()
