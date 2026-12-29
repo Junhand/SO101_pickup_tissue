@@ -39,19 +39,19 @@ HOLD_GRIPPER = 4.2        # 豆を挟んで止まるときの測定値 (空で�
 TOL_ACROSS = 0.003        # 爪の間の方向のずれの許容 [m] (爪の開き約 13mm、豆の幅 8mm → 片側 約 2.5mm)
 TOL_ALONG = 0.008         # 爪の先の向きのずれの許容 [m]
 TOL_Z = 0.007             # 先端と豆の中心の高さの差の許容 [m]
-DEFAULT_BEANS = {"n": 30, "center": (0.2175, 0.045), "sigma": 0.02}
 
 
 class SimRobot:
     sim = True
 
     def __init__(self, kp: float = SERVO_KP, kv: float = SERVO_KV, delay: float = SERVO_DELAY, cfg: ArmConfig | None = None,
-                 beans: list[tuple[float, float, float]] | None = None, seed: int = 0):
+                 beans: list[tuple[float, float, float]] | None = None, seed: int | None = None):
+        seed = int(time.time() * 1000) % (2**31) if seed is None else seed       # 既定は、毎回違う山 (環境変数 SO101_SIM_SEED で固定)
+        seed = int(os.environ.get("SO101_SIM_SEED", seed))
         cfg = cfg or ArmConfig.load()
         self.cfg, self.delay = cfg, delay
         if beans is None:
-            b = DEFAULT_BEANS
-            beans = scene.scatter_beans(np.random.default_rng(seed), b["n"], b["center"], b["sigma"])
+            beans = scene.random_pile(np.random.default_rng(seed))
         self.beans = [list(b) for b in beans]
         self.model = scene.build(beans=self.beans, servo=(kp, kv))
         self.data = mujoco.MjData(self.model)

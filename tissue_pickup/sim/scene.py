@@ -26,7 +26,10 @@ WALL_RGBA = (0.42, 0.30, 0.19, 1.0)        # 背景の壁 (前面カメラの上
 TINE_RGBA = (0.62, 0.64, 0.66, 1.0)        # ピンセット (金属)
 TINE_R, TINE_LEN = 0.0006, 0.14           # ピンセットの 2 本の脚: 半径 [m]、先端から上へ伸びる長さ [m] (見た目だけ。衝突なし)
 TINE_GROUP = 2                            # 前面カメラにだけ描く (手首カメラの画像には、実機の手と爪を貼るので、重ねない)
-PLATE_RGBA = (0.80, 0.81, 0.82, 1.0)
+RIM_BASE = 0.78                           # 皿の底 (平ら) の半軸 / 外側の半軸
+RIM_PROFILE = tuple((r, 0.0085 + 0.0125 * ((r - 0.80) / 0.20) ** 1.6) for r in np.linspace(0.80, 1.0, 9)[1:])   # 縁の立ち上がり: (外側に対する半径の比、床からの高さ [m])
+RIM_N, RIM_R = 64, 0.0075                  # 輪を作る円柱の数と半径
+PLATE_RGBA = (0.97, 0.97, 0.97, 1.0)
 BEAN_RGBA = (0.78, 0.66, 0.44, 1.0)
 BEAN_AXES = (0.0045, 0.0038, 0.0033)       # 大豆の半軸 [m] (長さ 約 9mm、幅 7.6mm、厚み 6.6mm。BEAN_MM=8 に合わせた)
 
@@ -85,8 +88,8 @@ def scatter_beans(rng: np.random.Generator, n: int, center: tuple[float, float],
         x, y = rng.normal(center[0], sigma), rng.normal(center[1], sigma)
         c, s_ = np.cos(np.radians(p["yaw"])), np.sin(np.radians(p["yaw"]))
         dx, dy = x - p["xy"][0], y - p["xy"][1]
-        if (((c * dx + s_ * dy) / (p["ab"][0] - 0.02)) ** 2 + ((-s_ * dx + c * dy) / (p["ab"][1] - 0.02)) ** 2) > 1:
-            continue                                         # 皿の縁の外 (縁から 2cm 内側まで)
+        if (((c * dx + s_ * dy) / (p["ab"][0] * RIM_BASE)) ** 2 + ((-s_ * dx + c * dy) / (p["ab"][1] * RIM_BASE)) ** 2) > 1:
+            continue                                         # 皿の底 (平らな部分) の外
         if any(np.hypot(x - ox, y - oy) < min_gap for ox, oy, _ in out):
             continue
         out.append((float(x), float(y), float(rng.uniform(0, 180))))
@@ -103,10 +106,33 @@ def front_pose(p) -> tuple[np.ndarray, np.ndarray]:
     return np.array([x, y, z]), np.stack([right, up, -f], axis=1)
 
 
-def build(plates: dict | None = PLATES, beans: list[tuple[float, ...]] = (), servo: tuple[float, float] | None = None) -> mujoco.MjModel:
+SEARCH_VIEW = (0.20, 0.06, 0.05)                     # pick_beans の探す姿勢
+VIEW_PX = ((130, 520), (45, 175))                    # 探す姿勢の手首カメラの画像で、豆の山の中心が入る範囲 (u, v)。端は検出で捨てられる
+
+
+def random_pile(rng: np.random.Generator, plate: str = "left", reach_x: tuple = (0.15, 0.34), reach_y: tuple = (-0.12, 0.15)) -> list[tuple[float, float, float]]:
+    """左の皿の上の、探す姿勢のカメラに写り、腕が届く範囲に、豆の山を作る (山の位置・広がり・粒数はランダム)。"""
+    p = PLATES[plate]
+    marker = WristMarker()
+    q = kin.ik(*SEARCH_VIEW, 90.0, 0.0)
+    z = config.FLOOR_Z + wg.SURFACE_H + BEAN_AXES[2]
+    c, s_ = np.cos(np.radians(p["yaw"])), np.sin(np.radians(p["yaw"]))
+    for _ in range(1000):
+        x, y = rng.uniform(*reach_x), rng.uniform(*reach_y)
+        dx, dy = x - p["xy"][0], y - p["xy"][1]
+        u, v, _ = marker.project(q, np.array([x, y, z]))
+        in_view = VIEW_PX[0][0] <= u <= VIEW_PX[0][1] and VIEW_PX[1][0] <= v <= VIEW_PX[1][1]
+        if in_view and ((c * dx + s_ * dy) / (p["ab"][0] * RIM_BASE * 0.9)) ** 2 + ((-s_ * dx + c * dy) / (p["ab"][1] * RIM_BASE * 0.9)) ** 2 <= 1:
+            n = int(rng.integers(18, 46))
+            return scatter_beans(rng, n, (x, y), float(rng.uniform(0.012, 0.03)), plate=plate)
+    raise RuntimeError("皿の上の、腕が届く範囲に、豆を置けません (皿の位置を確認してください)")
+
+
+def build(plates: dict | None = PLATES, beans: list[tuple[float, ...]] = (), servo: tuple[float, float] | None = None,
+          front: dict | None = None) -> mujoco.MjModel:
     spec = mujoco.MjSpec.from_string(sim._urdf_xml())
     spec.compiler.discardvisual = False
-    spec.visual.headlight.ambient = [0.55, 0.55, 0.55]     # 影の少ない、均一な明るさ (実機の室内の画像に近づける)
+    spec.visual.headlight.ambient = [0.70, 0.70, 0.70]     # 影の少ない、均一な明るさ (実機の室内の画像に近づける)
     spec.visual.headlight.diffuse = [0.5, 0.5, 0.5]
     world = spec.worldbody
     floor_z = config.FLOOR_Z
@@ -117,14 +143,25 @@ def build(plates: dict | None = PLATES, beans: list[tuple[float, ...]] = (), ser
     top = floor_z + wg.SURFACE_H
     for name, p in (plates or {}).items():
         a, b = p["ab"]
-        pl = world.add_geom(name=f"plate_{name}", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[1.0, (top - floor_z) / 2, 0],
-                            pos=[*p["xy"], floor_z + (top - floor_z) / 2], rgba=PLATE_RGBA)
-        pl.size = [1.0, (top - floor_z) / 2, 0.0]
-        # 楕円は、円柱を x, y 方向に伸ばして作る (MuJoCo の geom は、伸ばせないので、mesh の代わりに、楕円体を平らにして使う)
-        pl.type = mujoco.mjtGeom.mjGEOM_ELLIPSOID
-        pl.size = [a, b, (top - floor_z) / 2]
-        pl.quat = [np.cos(np.radians(p["yaw"]) / 2), 0, 0, np.sin(np.radians(p["yaw"]) / 2)]
-        pl.contype = pl.conaffinity = 0
+        yaw = np.radians(p["yaw"])
+        cy_, sy_ = np.cos(yaw), np.sin(yaw)
+        h = top - floor_z
+        # 皿の底: 平らな楕円 (半軸 = 外側の 0.78 倍)。上面が、豆が乗る高さ (床 + SURFACE_H)
+        base = world.add_geom(name=f"plate_{name}", type=mujoco.mjtGeom.mjGEOM_ELLIPSOID, size=[a * RIM_BASE, b * RIM_BASE, h / 2],
+                              pos=[*p["xy"], floor_z + h / 2], rgba=PLATE_RGBA)
+        base.quat = [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
+        base.contype = base.conaffinity = 0
+        # 縁の立ち上がり: 3 重の輪 (細い円柱の列)。外へ行くほど高い (皿の断面は、浅い鉢)
+        for ri, (rf, hh) in enumerate(RIM_PROFILE):
+            pts = []
+            for k in range(RIM_N + 1):
+                th = 2 * np.pi * k / RIM_N
+                ex, ey = a * rf * np.cos(th), b * rf * np.sin(th)
+                pts.append((p["xy"][0] + cy_ * ex - sy_ * ey, p["xy"][1] + sy_ * ex + cy_ * ey, floor_z + hh))
+            for k in range(RIM_N):
+                seg = world.add_geom(name=f"plate_{name}_r{ri}_{k}", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[RIM_R, 0, 0],
+                                     fromto=[*pts[k], *pts[k + 1]], rgba=PLATE_RGBA)
+                seg.contype = seg.conaffinity = 0
     for i, b in enumerate(beans):
         x, y = b[0], b[1]
         yaw = np.radians(b[2]) if len(b) > 2 else 0.0
@@ -141,11 +178,12 @@ def build(plates: dict | None = PLATES, beans: list[tuple[float, ...]] = (), ser
     mujoco.mju_mat2Quat(quat, R.reshape(-1))
     cam = tip.add_camera(name="wrist", pos=list(pos), quat=list(quat))
     cam.fovy = float(np.degrees(2 * np.arctan(IMG_H / 2 / WristMarker().g.f)))
-    pos_f, R_f = front_pose((*FRONT["pos"], np.radians(FRONT["yaw"]), np.radians(FRONT["pitch"])))
+    fp = front or FRONT
+    pos_f, R_f = front_pose((*fp["pos"], np.radians(fp["yaw"]), np.radians(fp["pitch"])))
     fq = np.zeros(4)
     mujoco.mju_mat2Quat(fq, R_f.reshape(-1))
     fc = world.add_camera(name="front", pos=list(pos_f), quat=list(fq))
-    fc.fovy = float(np.degrees(2 * np.arctan(IMG_H / 2 / FRONT["f"])))
+    fc.fovy = float(np.degrees(2 * np.arctan(IMG_H / 2 / fp["f"])))
     if servo is not None:
         sim.add_actuators(spec, {j: servo[0] for j in kin.ARM_JOINTS}, {j: servo[1] for j in kin.ARM_JOINTS})
     return spec.compile()

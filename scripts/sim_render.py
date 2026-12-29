@@ -22,7 +22,7 @@ from tissue_pickup.sim import scene
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=str(config.output_dir() / "sim_ref" / "empty"))
+    ap.add_argument("--dir", default=str(config.output_dir() / "sim_ref" / "ref2"))
     ap.add_argument("--out", default="tmp/sim_vs_real.png")
     ap.add_argument("--names", nargs="*", default=["search", "high", "left", "right_plate"])
     args = ap.parse_args()
@@ -31,6 +31,8 @@ def main() -> None:
     m = scene.build()
     d = mujoco.MjData(m)
     r = mujoco.Renderer(m, scene.IMG_H, scene.IMG_W)
+    from tissue_pickup.sim.robot import SimRobot
+    robot = SimRobot(beans=[])           # 前面カメラの描画 (ピンセットを含む) に使う
     rows = []
     for n in args.names:
         q, real = all_items[n]
@@ -38,7 +40,13 @@ def main() -> None:
         r.update_scene(d, camera="wrist")
         img = cv2.cvtColor(r.render(), cv2.COLOR_RGB2BGR)
         img[hand] = real[hand]
-        pair = np.hstack([cv2.resize(real, (400, 300)), cv2.resize(img, (400, 300))])
+        cols = [cv2.resize(real, (320, 240)), cv2.resize(img, (320, 240))]
+        fr = cv2.imread(f"{args.dir}/{n}_front.png")
+        if fr is not None:
+            sim.set_joints(robot.model, robot.data, {k: v for k, v in q.items() if k != "gripper"})
+            robot.gripper = q.get("gripper", 51.0)
+            cols += [cv2.resize(fr, (320, 240)), cv2.resize(robot.render_front(), (320, 240))]
+        pair = np.hstack(cols)
         cv2.putText(pair, n, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
         rows.append(pair)
     cv2.imwrite(args.out, np.vstack(rows))

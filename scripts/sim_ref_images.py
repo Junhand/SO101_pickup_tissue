@@ -4,7 +4,7 @@ sim_ref_images.py — 手首カメラの基準画像を、決めた姿勢で撮�
 
     mise exec -- pixi run python scripts/sim_ref_images.py --allow-motion
 
-姿勢ごとに、手首カメラのカラー画像 (PNG) と、関節角・手先の位置 (JSON) を output/sim_ref/ に保存する。
+姿勢ごとに、手首カメラのカラー画像 (PNG)、前面カメラ (D435) の画像 (<名前>_front.png)、関節角・手先の位置 (JSON) を output/sim_ref/ に保存する。
 左の皿に、豆を置いた状態 (孤立した豆 1〜数粒) と、豆のない状態で、2 回撮ると、比べやすい (--tag で名前を変える)。
 """
 
@@ -18,6 +18,7 @@ from tissue_pickup import config
 from tissue_pickup.robot import arm as arm_control
 from tissue_pickup.robot import connection
 from tissue_pickup.robot import kinematics as kin
+from tissue_pickup import sensors
 from tissue_pickup.vision import wrist
 
 POSES = {
@@ -56,6 +57,10 @@ def main() -> None:
             print(f"{name}: 画像が取れません")
             continue
         q = arm.measured()
+        try:        # 前面カメラ (D435)。動いていなければ、手首だけ
+            cv2.imwrite(str(out / f"{name}_front.png"), sensors.fetch("d435", timeout_ms=3000, jpeg=True)["color"])
+        except sensors.SensorError as e:
+            print(f"  {name}: 前面カメラの画像が取れません ({e})")
         cv2.imwrite(str(out / f"{name}.png"), f["color"])   # wrist.frame は BGR
         (out / f"{name}.json").write_text(json.dumps({"q": q, "tip": kin.pose_of(q), "target": [x, y, z]}, indent=1))
         print(f"{name}: 保存 (手先 x={kin.pose_of(q)['x']:.3f} y={kin.pose_of(q)['y']:.3f} z={kin.pose_of(q)['z']:.3f})", flush=True)
