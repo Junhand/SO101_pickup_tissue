@@ -25,6 +25,7 @@ FLOOR_RGBA = (0.55, 0.38, 0.22, 1.0)       # 木目の床 (平均の色)
 WALL_RGBA = (0.42, 0.30, 0.19, 1.0)        # 背景の壁 (前面カメラの上側。実機は、木の壁と、台)
 TINE_RGBA = (0.62, 0.64, 0.66, 1.0)        # ピンセット (金属)
 TINE_R, TINE_LEN = 0.0006, 0.14           # ピンセットの 2 本の脚: 半径 [m]、先端から上へ伸びる長さ [m] (見た目だけ。衝突なし)
+TINE_SEP_CLOSED, TINE_SEP_HOLD, TINE_SEP_OPEN = 0.0013, 0.0071, 0.013      # 2 本の脚の、中心どうしの間隔 [m]: 閉じた (脚が接する)、豆を挟んだ (実機の写真: 19 画素 = 約 7.1mm)、開いた (13mm)
 TINE_OPEN_HALF = 0.0065                   # 開いたとき (隙間 13mm)、2 本は、手先の基準点の、左右 6.5mm (実機の校正で、基準点は、開いた 2 本の中間)。固定の脚は、左 (-)、動く脚は、右 (+) から、左へ閉じる
 TINE_GROUP = 2                            # 前面カメラにだけ描く (手首カメラの画像には、実機の手と爪を貼るので、重ねない)
 RIM_BASE = 0.78                           # 皿の底 (平ら) の半軸 / 外側の半軸
@@ -61,15 +62,14 @@ HAND_LINES = [[(342, 125), (346, 165), (351, 208)], [(376, 125), (380, 200), (39
 HAND_LINE_W = 9
 
 
-def hand_mask(shape: tuple = (480, 640), moving_tine: bool = True) -> np.ndarray:
-    """手と爪の領域。moving_tine=False なら、動く脚 (右) の、手の外側の部分を除く (描き直すため)。"""
+def hand_mask(shape: tuple = (480, 640), tines: bool = True) -> np.ndarray:
+    """手 (箱) と爪の領域。tines=False なら、爪 (2 本) を含めない (シミュレーターが、細い線で、描き直すため)。"""
     m = np.zeros(shape, np.uint8)
     for poly in HAND_POLYS:
         cv2.fillPoly(m, [np.array(poly, np.int32)], 1)
-    for k, line in enumerate(HAND_LINES):
-        if k == 1 and not moving_tine:
-            continue
-        cv2.polylines(m, [np.array(line, np.int32)], False, 1, HAND_LINE_W)
+    if tines:
+        for line in HAND_LINES:
+            cv2.polylines(m, [np.array(line, np.int32)], False, 1, HAND_LINE_W)
     return m.astype(bool)
 
 
