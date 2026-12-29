@@ -41,18 +41,18 @@ BEAN_FROM_TIP = (0.0, 0.0)
 DETECT_TO_BEAN = (0.0, 0.0)
 
 MARK_RGB = (0, 120, 255)        # 印の色 (青)。豆 (薄い茶)・皿 (白)・床 (木) と、混ざらない色
-MARK_R, MARK_W = 14, 2          # 印の半径と、線の太さ [画素]
+MARK_R = 4                      # 印 (青い点) の半径 [画素]。点なので、豆を隠さない
 
 
 def draw_mark(img_rgb: np.ndarray, marker: WristMarker, q: dict, goal_xy: tuple[float, float], z: float) -> np.ndarray:
-    """手首カメラの画像 (RGB, uint8, HxWx3) に、目標の豆の位置の印 (青い輪) を描いて返す。カメラの後ろ・画像の外なら、描かない。"""
+    """手首カメラの画像 (RGB, uint8, HxWx3) に、目標の豆の位置の印 (青い点) を描いて返す。カメラの後ろ・画像の外なら、描かない。"""
     import cv2
     u, v, depth = marker.project(q, np.array([goal_xy[0], goal_xy[1], z]))
     h, w = img_rgb.shape[:2]
     if depth <= 0 or not (-MARK_R <= u < w + MARK_R and -MARK_R <= v < h + MARK_R):
         return img_rgb
     out = np.ascontiguousarray(img_rgb.copy())
-    cv2.circle(out, (round(u), round(v)), MARK_R, MARK_RGB, MARK_W, cv2.LINE_AA)
+    cv2.circle(out, (round(u), round(v)), MARK_R, MARK_RGB, -1, cv2.LINE_AA)
     return out
 
 
@@ -64,6 +64,6 @@ def draw_ring(img_rgb: np.ndarray, uv: tuple[float, float]) -> np.ndarray:
     if not (-MARK_R <= u < w + MARK_R and -MARK_R <= v < h + MARK_R):
         return img_rgb
     out = np.ascontiguousarray(img_rgb.copy())
-    cv2.circle(out, (round(u), round(v)), MARK_R, MARK_RGB, MARK_W, cv2.LINE_AA)
+    cv2.circle(out, (round(u), round(v)), MARK_R, MARK_RGB, -1, cv2.LINE_AA)
     return out
 

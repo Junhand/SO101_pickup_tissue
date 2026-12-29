@@ -107,7 +107,7 @@ def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False):
             p = kin.pose_of(dict(zip(kin.ARM_JOINTS, state[k][:5])))
             extra["observation.environment_state"] = np.array([tx - p["x"], ty - p["y"]], np.float32)
         w_rgb = cv2.cvtColor(w, cv2.COLOR_BGR2RGB)
-        if mark:                                   # 目標の豆に、印 (青い輪) を描く。いまの関節の実測から、画素を計算する
+        if mark:                                   # 目標の豆に、印 (青い点) を描く。いまの関節の実測から、画素を計算する
             w_rgb = wrist_mark.draw_mark(w_rgb, marker, dict(zip(kin.ARM_JOINTS, state[k][:5])), (tx, ty), zb)
         yield {**extra, "observation.images.wrist": w_rgb, "observation.images.front": cv2.cvtColor(f, cv2.COLOR_BGR2RGB),
                "observation.state": state[k].astype(np.float32), "action": act[k].astype(np.float32),
@@ -125,7 +125,7 @@ def main() -> None:
     ap.add_argument("--include-failures", action="store_true")
     ap.add_argument("--since", default="", help="この名前 (日時) 以降のエピソードだけ (例 20261226_085000)。ロボットの記録は、露出の固定後が揃っている")
     ap.add_argument("--goal", action="store_true", help="目標の豆の位置 (掴んだ豆 − いまの手先、x と y [m]) を、observation.environment_state として足す。ACT は、これも入力に使う")
-    ap.add_argument("--mark", action="store_true", help="手首カメラの画像に、目標の豆の印 (青い輪) を描く (--goal を含む)。画像から、どの豆かが分かる")
+    ap.add_argument("--mark", action="store_true", help="手首カメラの画像に、目標の豆の印 (青い点) を描く (--goal を含む)。画像から、どの豆かが分かる")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()

@@ -41,7 +41,7 @@ def read_key() -> str | None:
 
 
 class Viewer:
-    """手首カメラの映像に、目標の豆の印 (青い輪) を重ねて見せる。取得と描画は別スレッド (制御を止めない)。姿勢は、本線が、約 5Hz で渡す。"""
+    """手首カメラの映像に、目標の豆の印 (青い点) を重ねて見せる。取得と描画は別スレッド (制御を止めない)。姿勢は、本線が、約 5Hz で渡す。"""
 
     def __init__(self):
         import threading
@@ -113,7 +113,7 @@ def main() -> None:
     ap.add_argument("--leader-id", default="my_leader_arm")
     ap.add_argument("--remote-ip")
     ap.add_argument("--label", default="tele", help="エピソード名の頭")
-    ap.add_argument("--mark", action="store_true", help="印つきのデモを撮る: n で、ロボットが豆を選んで、真上へ動く。手首カメラの映像に、青い輪 (掴む豆) を重ねて、画面に出す。輪に合わせて掴む")
+    ap.add_argument("--mark", action="store_true", help="印つきのデモを撮る: n で、ロボットが豆を選んで、真上へ動く。手首カメラの映像に、青い点 (掴む豆) を重ねて、画面に出す。点に合わせて掴む")
     ap.add_argument("--near-z", type=float, default=0.028, help="--mark で、豆の上に置く手先の高さ [m]")
     ap.add_argument("--free-min", type=float, default=0.0, help="--mark で、豆を選ぶときの、周りの豆までの距離の下限 (直径の何倍)。既定 0 = 孤立を問わず、手先に一番近い豆")
     ap.add_argument("--lat-min", type=float, default=0.0, help="--mark で、左右の豆までの距離の下限 (直径の何倍)")
@@ -192,7 +192,7 @@ def main() -> None:
                     target = (x, y, px, free, raw)
                     tried.append((x, y))
                     viewer.goal, viewer.q = (x, y), arm.measured()
-                    print(f"選んだ豆: x={x:.3f} y={y:.3f} (画素 {px})。青い輪が、その豆です。リーダーを、ロボットの姿勢に合わせてください")
+                    print(f"選んだ豆: x={x:.3f} y={y:.3f} (画素 {px})。青い点が、その豆です。リーダーを、ロボットの姿勢に合わせてください")
                     while True:                                     # リーダーをロボットに合わせるまで、追従しない
                         viewer.q = arm.measured()
                         vk = viewer.show()
@@ -206,7 +206,7 @@ def main() -> None:
                         time.sleep(0.2)
                     arm.integ = np.zeros(len(joints))
                     last = None
-                    print("\n合いました。輪が豆からずれていたら、画面のウィンドウ上で a (左) d (右) w (上) x (下) を押して、輪を豆に合わせてください。s で記録を始めます")
+                    print("\n合いました。点が豆からずれていたら、画面のウィンドウ上で a (左) d (右) w (上) x (下) を押して、点を豆に合わせてください。s で記録を始めます")
             elif key == "s" and not recording_now:
                 if args.mark and target is None:
                     print("先に n で、豆を選んでください")
