@@ -26,6 +26,7 @@ mise run pick -- --allow-motion --auto --watch --count 10 --fast --speed 1.2
 - [セットアップ (最初に一度)](#セットアップ-最初に一度)
 - [手首カメラだけで掴む](#手首カメラだけで掴む)
 - [今後の方針](#今後の方針-大豆の移動を1-粒-5-秒にする)
+- [シミュレーション環境の調査](#シミュレーション環境の調査-検討中未導入)
 - [ふだんの起動](#ふだんの起動)
 - [オプション](#オプション)
 - [困ったとき](#困ったとき)
@@ -738,6 +739,46 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
 - **精度**: 爪の許容は片側 2.5mm に対し、肘の遊びで約 5mm ずれる。ACT が、手首カメラの閉ループで吸収できるかは未検証。
 - **DAgger の分布のずれ**: スクリプトの介入が、方策の状態から、うまく手本を出せるとは限らない (スクリプトは、孤立した豆を前提にしている)。介入の成功率を、別に記録する。
 - **無人の長時間運転**: 電源 (AC)、サーボの発熱、爪の摩耗、豆の紛失。電圧・温度・連続失敗の回数を監視して、自動で止める。
+
+## シミュレーション環境の調査 (検討中。未導入)
+
+シミュレーションで、データ集めと、動きの事前確認 (ぶつからないか) を行う案の、環境の比較。**ピンセットで豆を挟む接触の精度が、どれが良いかは、まだ分かっていない。試して確かめる。** 速度の数字は、作者自身の主張。「未確認」は、「動かない」ではなく、調べた範囲で情報が見つからなかった、の意味。
+
+| 項目 | **MuJoCo** | **Isaac Sim / Lab** | **LeIsaac** | **Genesis** | **ManiSkill3** | **MuJoCo Warp / MJX / Playground** |
+|---|---|---|---|---|---|---|
+| 位置づけ | 軽い物理エンジン | 物理と描画の土台 + ロボット学習の枠組み | SO-101 専用の Isaac Lab と LeRobot の橋渡し | 新しい汎用の物理エンジン | 物体操作に特化した GPU 並列環境 | MuJoCo の GPU 並列版 |
+| SO-101 の既製品 | MJCF あり (SO-ARM100 のリポジトリ) | 自作が必要 | あり (既製のタスク) | `so_arm100.xml` を使う第三者の例あり | 未確認 | 未確認 |
+| LeRobot 形式での保存 | 自作が必要 | Isaac Teleop が対応 | 直接保存できる | 自作が必要 | 自作が必要 | 自作が必要 |
+| 独自ロボット | URDF → MJCF に変換して、手で調整 | URDF → USD に変換 + `ArticulationCfg` (版で手順が変わる) | SO-101 専用。差し替えは Isaac Lab 側 | URDF / MJCF を読める (固定ベースは `fixed=True`) | URDF 可。PhysX 向けに関節の調整が要る例あり | MuJoCo と同じ |
+| Colab | 動く (EGL 描画) | A100 / H100 は公式に非対応 (RT コアなし)。T4 / L4 は未確認 | 同左 + 版の食い違い (Isaac Sim 5.1.0 固定、Isaac Lab は 6.2 を要求) | 動いた報告あり (画面なし、A100、画像を保存) | Vulkan の設定が必要。未確認 | 未確認 |
+| Mac で確認 | 可能 (`mjpython` のビューア) | 不可 | 不可 | 未確認 | 不可と思われる | 未確認 |
+| 並列実行 | 弱い | 強い | 強い | あり | 強い (作者の主張) | 強い |
+| 事前の衝突確認 | 自作 (各ステップの接触確認) | cuMotion で、衝突を避ける計画が最初からある | 同左 | 自作 | 自作 | 自作 |
+| 模倣学習の基準実装 | なし (LeRobot の ACT を使う) | あり | LeRobot と直結 | なし | ACT、Diffusion Policy など付属 | なし |
+| 成熟度 | 高い・安定 | 高い・版ごとに手順が変わる | 新しい・版が固定 | 新しい・名前が変わった (Genesis World) | 中程度 | 新しい |
+
+### Isaac 関連の用語
+
+- **Isaac Sim**: 物理と描画の土台。**Isaac Lab**: その上のロボット学習の枠組み (強化学習も模倣学習も)。**Isaac Gym**: 昔の強化学習環境。Isaac Lab に置き換えられた。
+- **Newton**: オープンソースの物理エンジン (Google DeepMind、Disney Research と共同)。Isaac Lab から選べる。
+- **LeIsaac** (Lightwheel 製): SO-101 のリーダーアームで、Isaac Lab 内を遠隔操作し、LeRobot 形式で保存する。スクリプトの方策でも集められる。MimicGen でデモを増やせる。
+- **Isaac Teleop**: 遠隔操作でデモを集める道具 (XR コントローラー、リーダーアーム)。**Isaac Lab Arena**: 方策の評価。**Isaac GR00T**: 人型ロボット用の基盤モデル。今回は不要。
+
+### 分かったこと
+
+- Isaac Sim の描画は RT コア付きの GPU が前提。**A100 / H100 は公式に非対応**。Colab の T4 / L4 は RT コアがあるが、動くかは未確認。
+- 独自ロボットは、**URDF を正**にして、どの環境へも取り込めるようにする。ロボットの定義は 1 か所に集める。データの窓口は、LeRobot 形式と ACT に揃える。
+- 動きの事前確認 (ぶつからないか): MuJoCo で、実機へ送る前に、各ステップの接触と関節の制限を確認する例が、複数ある。**実際に動く密な軌道を確認する** (途中点の間を直線で補間すると、途中点が無事でも、ぶつかることがある)。計画側の簡易形状と、シミュレーター側のメッシュの食い違いにも注意。実機は、はじめは遅く動かす。MuJoCo のモデルによっては、腕どうしの自己衝突が除外されている。
+- 衝突を避ける経路を、自動で作るなら、Isaac の cuMotion (cuRobo が裏側) が有利。ただし、実機との照合の事例は、見つからなかった。
+- Colab では、ウィンドウを開く表示 (リアルタイム) はできない。画像を保存して動画にする (H.264)、または更新表示。リアルタイムで見るなら、Mac の MuJoCo ビューア。
+
+### 当面の方針
+
+1. Mac で MuJoCo に、SO-101 と皿と豆を作り、手首カメラの画像が実機に近く出るかを確かめる (最初の関門)。
+2. 実機の指令を、先に MuJoCo で再生して、接触と関節の制限を確認してから、実機を動かす。
+3. Colab で、Genesis と ManiSkill3 が動くかだけを、短い試験で確かめる。Isaac は、T4 / L4 で起動するかを確かめてから、判断する。
+
+出典: [Isaac Lab](https://developer.nvidia.com/isaac/lab) / [Isaac Sim の要件](https://docs.isaacsim.omniverse.nvidia.com/6.1.0/installation/requirements.html) / [LeRobot と SO-101 (Isaac Teleop)](https://nvidia.github.io/IsaacTeleop/main/getting_started/lerobot/index.html) / [ManiSkill3](https://arxiv.org/html/2410.00425v1) / [Genesis World](https://github.com/Genesis-Embodied-AI/genesis-world) / [Genesis の Colab 例 (DataCamp)](https://www.datacamp.com/tutorial/genesis-physics-engine-tutorial) / [Isaac Lab: 新しいロボットの追加](https://isaac-sim.github.io/IsaacLab/main/source/tutorials/01_assets/add_new_robot.html) / [cuMotion](https://docs.isaacsim.omniverse.nvidia.com/latest/cumotion/index.html) / [CoEnv](https://arxiv.org/pdf/2604.05484)
 
 ## ふだんの起動
 
