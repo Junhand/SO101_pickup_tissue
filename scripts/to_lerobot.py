@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from tissue_pickup import config
+from tissue_pickup.picking import exclude
 
 JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 TASK = "Pick up one soybean with tweezers and place it on the right plate"
@@ -211,6 +212,11 @@ def main() -> None:
     excluded: list[dict] = []
     for d in sorted(Path(args.root).iterdir()):
         if not d.is_dir() or d.name.startswith("test_") or d.name.split("_", 1)[-1] < args.since:
+            continue
+        why = exclude.is_excluded(d.name)
+        if why:
+            print(f"  ❌ 除外リスト: {d.name} → {why[:60]}")
+            excluded.append({"episode": d.name, "reasons": ["除外リスト: " + why]})
             continue
         e = load(d, front=not args.no_front)
         if e is None:

@@ -16,6 +16,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 import to_lerobot as t  # noqa: E402
 from tissue_pickup import config  # noqa: E402
+from tissue_pickup.picking import exclude  # noqa: E402
 
 GROUPS = (
     ("実機のスクリプト", "episodes", "bean_*", "20261226_085000", True),
@@ -38,6 +39,8 @@ def main() -> None:
         bad = []
         for d in sorted(base.glob(pat)):
             if d.name.split("_", 1)[-1] < since:
+                continue
+            if exclude.is_excluded(d.name):
                 continue
             e = t.load(d, front=front)
             if e is None:
