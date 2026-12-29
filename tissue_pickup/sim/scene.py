@@ -110,9 +110,22 @@ SEARCH_VIEW = (0.20, 0.06, 0.05)                     # pick_beans の探す姿�
 VIEW_PX = ((130, 520), (45, 175))                    # 探す姿勢の手首カメラの画像で、豆の山の中心が入る範囲 (u, v)。端は検出で捨てられる
 
 
-def random_pile(rng: np.random.Generator, plate: str = "left", reach_x: tuple = (0.15, 0.34), reach_y: tuple = (-0.12, 0.15)) -> list[tuple[float, float, float]]:
-    """左の皿の上の、探す姿勢のカメラに写り、腕が届く範囲に、豆の山を作る (山の位置・広がり・粒数はランダム)。"""
-    p = PLATES[plate]
+def jitter_plates(rng: np.random.Generator, plates: dict | None = None, amount: float = 0.01) -> tuple[dict, dict]:
+    """皿の位置を、皿ごとに、水平方向 ±amount [m] ずらす (実機の皿の位置の、不確かさと、置き直しの幅)。(ずらした皿, ずれ量 [m])。"""
+    plates = plates or PLATES
+    out, shift = {}, {}
+    for name, p in plates.items():
+        d = rng.uniform(-amount, amount, 2)
+        out[name] = {**p, "xy": (p["xy"][0] + float(d[0]), p["xy"][1] + float(d[1]))}
+        shift[name] = [round(float(d[0]), 4), round(float(d[1]), 4)]
+    return out, shift
+
+
+def random_pile(rng: np.random.Generator, plate: str = "left", plates: dict | None = None, reach_x: tuple = (0.15, 0.34), reach_y: tuple = (-0.12, 0.15)) -> tuple[list[tuple[float, float, float]], dict]:
+    """左の皿の上の、探す姿勢のカメラに写り、腕が届く範囲に、豆の山を作る。(豆 [(x, y, 向き)], 山の情報)。
+    山の位置・広がり・粒数は、ランダム。4 割は、密な山 (豆がほぼ接する。粒数が多く、狭い)。実機の山は、豆が接して、重なる。
+    シミュレーターの豆は、1 層だけ (重なって積もらない)。"""
+    p = (plates or PLATES)[plate]
     marker = WristMarker()
     q = kin.ik(*SEARCH_VIEW, 90.0, 0.0)
     z = config.FLOOR_Z + wg.SURFACE_H + BEAN_AXES[2]
@@ -123,8 +136,12 @@ def random_pile(rng: np.random.Generator, plate: str = "left", reach_x: tuple = 
         u, v, _ = marker.project(q, np.array([x, y, z]))
         in_view = VIEW_PX[0][0] <= u <= VIEW_PX[0][1] and VIEW_PX[1][0] <= v <= VIEW_PX[1][1]
         if in_view and ((c * dx + s_ * dy) / (p["ab"][0] * RIM_BASE * 0.9)) ** 2 + ((-s_ * dx + c * dy) / (p["ab"][1] * RIM_BASE * 0.9)) ** 2 <= 1:
-            n = int(rng.integers(18, 46))
-            return scatter_beans(rng, n, (x, y), float(rng.uniform(0.012, 0.03)), plate=plate)
+            dense = bool(rng.random() < 0.4)
+            n = int(rng.integers(40, 71)) if dense else int(rng.integers(10, 46))
+            sigma = float(rng.uniform(0.008, 0.015)) if dense else float(rng.uniform(0.012, 0.035))
+            gap = float(rng.uniform(0.0070, 0.0078)) if dense else float(rng.uniform(0.0075, 0.0105))
+            beans = scatter_beans(rng, n, (x, y), sigma, min_gap=gap, plate=plate)
+            return beans, {"dense": dense, "n_target": n, "n": len(beans), "sigma": round(sigma, 4), "min_gap": round(gap, 4), "center": [round(float(x), 3), round(float(y), 3)]}
     raise RuntimeError("皿の上の、腕が届く範囲に、豆を置けません (皿の位置を確認してください)")
 
 

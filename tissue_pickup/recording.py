@@ -52,7 +52,7 @@ class Episode:
         self.root = Path(root) if root else config.output_dir() / "episodes"
         self.sim = bool(getattr(arm.robot, "sim", False))      # シミュレーター (tissue_pickup/sim/robot.py): Pi ではなく、SimRobot が記録する
         if self.sim and self._default_root:
-            self.root = config.output_dir() / "sim_episodes"
+            self.root = config.output_dir() / os.environ.get("SO101_SIM_ROOT", "sim_episodes")      # 集め直すときは、別のフォルダへ
         self.name: str | None = None
         self.actions: list = []
         self.events: list = []
@@ -141,7 +141,7 @@ class Episode:
         with (d / "events.jsonl").open("w") as f:
             for e in self.events:
                 f.write(json.dumps(e, ensure_ascii=False) + "\n")
-        extra = {"sim": True}
+        extra = {"sim": True, "pile": getattr(self.arm.robot, "pile_info", None)}
         gxy = self.arm.robot.last_grasp_xy
         if success and gxy is not None:
             extra["goal_xy"] = [round(gxy[0], 4), round(gxy[1], 4)]         # 真の豆の位置 (学習の目標)

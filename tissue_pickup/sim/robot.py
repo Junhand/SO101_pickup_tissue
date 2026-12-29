@@ -50,10 +50,14 @@ class SimRobot:
         seed = int(os.environ.get("SO101_SIM_SEED", seed))
         cfg = cfg or ArmConfig.load()
         self.cfg, self.delay = cfg, delay
+        rng = np.random.default_rng(seed)
+        jitter = float(os.environ.get("SO101_SIM_PLATE_JITTER", 0.0))        # 皿の位置のずらし幅 [m]。既定は 0 (ずらさない)
+        self.plates, shift = scene.jitter_plates(rng, amount=jitter) if jitter > 0 else (scene.PLATES, None)
         if beans is None:
-            beans = scene.random_pile(np.random.default_rng(seed))
+            beans, self.pile_info = scene.random_pile(rng, plates=self.plates)
+            self.pile_info["plate_shift"] = shift
         self.beans = [list(b) for b in beans]
-        self.model = scene.build(beans=self.beans, servo=(kp, kv))
+        self.model = scene.build(plates=self.plates, beans=self.beans, servo=(kp, kv))
         self.data = mujoco.MjData(self.model)
         self.adr = [self.model.joint(j).qposadr[0] for j in kin.ARM_JOINTS]
         self.tip_body = self.model.body(kin.TIP_LINK).id

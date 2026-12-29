@@ -10,6 +10,7 @@ pick_beans.py — 手首カメラだけで、左の皿の孤立した大豆を 1
 
 import argparse
 import math
+import random
 import time
 
 import cv2
@@ -52,6 +53,7 @@ def main() -> None:
     ap.add_argument("--search", nargs=3, type=float, default=(0.20, 0.06, 0.05), metavar=("X", "Y", "Z"))
     ap.add_argument("--free-min", type=float, default=FREE_MIN, help="周りの豆までの距離 (直径の何倍) の下限。大きいほど、孤立した豆だけを選ぶ。孤立した豆だけなら、約 8 割成功 (3.0)、緩めると、約 3 割 (既定 1.2)")
     ap.add_argument("--lat-min", type=float, default=LAT_MIN, help="左右の豆までの距離 (直径の何倍) の下限")
+    ap.add_argument("--choose", choices=["nearest", "random"], default="nearest", help="掴む豆の選び方。nearest: 手先に一番近い (既定)。random: 見える候補から、ランダムに (データの多様性のため)")
     ap.add_argument("--record", action="store_true", help="1 粒ごとに、学習用の記録 (30fps の画像、関節、電流、指令、結果) を output/episodes/ に残す")
     ap.add_argument("--drop-here", action="store_true", help="いまの手先の (x, y) を、放す位置にする (皿の上へ、先に手で動かしておく)。--drop の z は使う")
     ap.add_argument("--drop", nargs=3, type=float, default=(0.203, -0.16, 0.02), metavar=("X", "Y", "Z"))
@@ -88,7 +90,7 @@ def main() -> None:
                 rec.fail("no_candidate")
                 rec.end(False, n=n)
                 break
-            _, b, x, y = cands[0]
+            _, b, x, y = random.choice(cands) if args.choose == "random" else cands[0]
             tried.append((x, y))
             ep.start("bean", bean_xy=[round(x, 4), round(y, 4)], free=round(b.free, 2), image_px=[round(b.x), round(b.y)])
             print(f"候補 {len(cands)} 粒。選んだ豆: 画素 ({b.x:.0f},{b.y:.0f}) 孤立度 {b.free:.1f} → x={x:.3f} y={y:.3f}")
