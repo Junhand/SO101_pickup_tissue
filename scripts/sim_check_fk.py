@@ -2,7 +2,7 @@
 """
 sim_check_fk.py — 段階 A: MuJoCo の手先位置が、kinematics.py の順運動学と一致するかを確かめる (実機は動かさない)。
 
-    mise run python -- scripts/sim_check_fk.py [-n 2000]
+    mise exec -- pixi run python scripts/sim_check_fk.py [-n 2000]
 
 可動範囲の中でランダムな関節角を作り、両者の手先の位置 [mm] と向き [度] の差を出す。
 """
