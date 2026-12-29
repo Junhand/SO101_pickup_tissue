@@ -34,6 +34,10 @@ class WristMarker:
         return float(self.g.cx + self.g.f * p[0] / p[2]), float(self.g.cy + self.g.f * p[1] / p[2]), float(p[2])
 
 
+# 台本の成功 11 件の実測: 閉じる瞬間の手先 (x, y) は、台本が検出した豆の位置より、(+3.3, -9.5) mm ずれる (ピンセットの閉じ点のため)。
+# 印は、豆の上に描く: 豆の位置 = 閉じた瞬間の手先 + BEAN_FROM_TIP
+BEAN_FROM_TIP = (-0.0033, 0.0095)
+
 MARK_RGB = (0, 120, 255)        # 印の色 (青)。豆 (薄い茶)・皿 (白)・床 (木) と、混ざらない色
 MARK_R, MARK_W = 14, 2          # 印の半径と、線の太さ [画素]
 

@@ -40,12 +40,66 @@ def read_key() -> str | None:
     return None
 
 
+class Viewer:
+    """手首カメラの映像に、目標の豆の印 (青い輪) を重ねて見せる。取得と描画は別スレッド (制御を止めない)。姿勢は、本線が、約 5Hz で渡す。"""
+
+    def __init__(self):
+        import threading
+        self.q, self.goal, self.img, self.stop = None, None, None, False
+        from tissue_pickup.picking import wrist_grasp as wg
+        from tissue_pickup.vision import wrist_mark
+        self.marker, self.z, self.wm = wrist_mark.WristMarker(), wg.bean_center_z(), wrist_mark
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self) -> None:
+        import cv2
+        from tissue_pickup import sensors
+        while not self.stop:
+            try:
+                rgb = np.ascontiguousarray(sensors.fetch("gemini", jpeg=True, max_age_s=1.0)["color"][..., ::-1])
+                if self.goal is not None and self.q is not None:
+                    rgb = self.wm.draw_mark(rgb, self.marker, self.q, self.goal, self.z)
+                self.img = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), (960, 720))
+            except Exception:  # noqa: BLE001 — 表示の失敗で、操作を止めない
+                time.sleep(0.2)
+
+    def show(self) -> None:
+        import cv2
+        if self.img is not None:
+            cv2.imshow("wrist (blue ring = target bean)", self.img)
+        cv2.waitKey(1)
+
+
+def pick_target(arm, free_min: float, near_z: float, tried: list):
+    """ロボットが、自分で、豆を探して選び、その真上へ動く。選んだ豆の位置 (x, y) と画素を返す。"""
+    import math
+    import pick_beans
+    from tissue_pickup.picking import wrist_grasp as wg
+    g = wg.WristGrasp(arm, log=lambda *a: None)
+    arm.set_gripper(arm.cfg.gripper_open)
+    with arm.travel():
+        arm.move_tip(0.20, 0.06, 0.05, wg.PITCH, 0.0)
+    q = arm.measured()
+    cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], free_min, 1.7)
+    cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
+    if not cands:
+        return None
+    _, b, x, y = cands[0]
+    with arm.travel():
+        arm.move_tip(x, y, pick_beans.APPROACH_Z, wg.PITCH, 0.0)
+        arm.move_tip(x, y, near_z, wg.PITCH, 0.0)
+    return x, y, (round(b.x), round(b.y)), round(b.free, 2)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="リーダーアームで操作しながら、学習用のデータを記録する")
     ap.add_argument("--leader-port", help="リーダーアームのポート (省略時は /dev/tty.usbmodem* が 1 つなら、それ)")
     ap.add_argument("--leader-id", default="my_leader_arm")
     ap.add_argument("--remote-ip")
     ap.add_argument("--label", default="tele", help="エピソード名の頭")
+    ap.add_argument("--mark", action="store_true", help="印つきのデモを撮る: n で、ロボットが豆を選んで、真上へ動く。手首カメラの映像に、青い輪 (掴む豆) を重ねて、画面に出す。輪に合わせて掴む")
+    ap.add_argument("--near-z", type=float, default=0.028, help="--mark で、豆の上に置く手先の高さ [m]")
+    ap.add_argument("--free-min", type=float, default=1.2, help="--mark で、豆を選ぶときの、周りの豆までの距離の下限 (直径の何倍)")
     ap.add_argument("--no-fetch", action="store_true", help="Pi からのコピーをしない (後でまとめてコピーする)")
     args = ap.parse_args()
 
@@ -65,6 +119,8 @@ def main() -> None:
     ep = recording.Episode(arm, fetch=not args.no_fetch)
     joints = list(kin.ARM_JOINTS)
     count = {"ok": 0, "ng": 0, "drop": 0}
+    viewer = Viewer() if args.mark else None
+    target, tried, following, tick_n = None, [], True, 0
     last: np.ndarray | None = None
     skipped = 0
 
@@ -79,11 +135,16 @@ def main() -> None:
                 break
             input(f"リーダーとロボットの姿勢の差が大きい関節があります (リーダー - ロボット) [度]: {diff}\nリーダーをロボットの姿勢に近づけて Enter: ")
         arm.integ = np.zeros(len(joints))
-        print("準備完了。ロボットは、リーダーに追従します。\n  s=開始  e=終了(成功)  f=終了(失敗)  d=捨てる  q=終了")
+        print("準備完了。ロボットは、リーダーに追従します。\n  " + ("n=豆を選ぶ  " if args.mark else "") + "s=開始  e=終了(成功)  f=終了(失敗)  d=捨てる  q=終了")
         recording_now = False
         t_start = 0.0
         while True:
             tick = time.perf_counter()
+            if viewer is not None:
+                tick_n += 1
+                if tick_n % 6 == 0:                                 # 約 5Hz で、実測の姿勢を、表示に渡す
+                    viewer.q = {j: v for j, v in arm.measured().items() if j in joints}
+                viewer.show()
             cmd, grip = leader_cmd()
             ok = True
             if last is not None and np.max(np.abs(cmd - last)) > MAX_JUMP_DEG:
@@ -101,12 +162,40 @@ def main() -> None:
                     print("エピソードの記録中です。先に e / f / d を押してください")
                 else:
                     break
+            elif key == "n" and args.mark and not recording_now:
+                print("豆を探して、選びます (ロボットが動きます)...")
+                r = pick_target(arm, args.free_min, args.near_z, tried)
+                if r is None:
+                    print("孤立した豆が見つかりません。豆を足すか、--free-min を下げてください")
+                else:
+                    x, y, px, free = r
+                    target = (x, y, px, free)
+                    tried.append((x, y))
+                    viewer.goal, viewer.q = (x, y), arm.measured()
+                    print(f"選んだ豆: x={x:.3f} y={y:.3f} (画素 {px})。青い輪が、その豆です。リーダーを、ロボットの姿勢に合わせてください")
+                    while True:                                     # リーダーをロボットに合わせるまで、追従しない
+                        viewer.q = arm.measured()
+                        viewer.show()
+                        diff = {j: round(float(l - m), 1) for j, l, m in zip(joints, leader_cmd()[0], arm._vec(arm.measured())) if abs(l - m) > MAX_START_DIFF_DEG}
+                        if not diff:
+                            break
+                        print(f"  リーダー − ロボット [度]: {diff}", end="\r", flush=True)
+                        time.sleep(0.2)
+                    arm.integ = np.zeros(len(joints))
+                    last = None
+                    print("\n合いました。輪に合わせて掴めるように、位置を決めて、s で記録を始めます")
             elif key == "s" and not recording_now:
-                name = ep.start(args.label, operator="human")
+                if args.mark and target is None:
+                    print("先に n で、豆を選んでください")
+                    continue
+                meta = {"goal_xy": [round(target[0], 4), round(target[1], 4)], "goal_px": list(target[2]), "free": target[3]} if args.mark else {}
+                name = ep.start(args.label, operator="human", **meta)
                 recording_now, t_start = True, time.perf_counter()
                 print(f"🔴 記録開始: {name}")
             elif key in ("e", "f", "d") and recording_now:
                 recording_now = False
+                if viewer is not None:
+                    target, viewer.goal = None, None              # 次は、n で選び直す
                 if key == "d":
                     ep.discard()
                     count["drop"] += 1
@@ -125,6 +214,8 @@ def main() -> None:
         if ep.name is not None:
             ep.finish(False, reason=type(e).__name__)
     finally:
+        if viewer is not None:
+            viewer.stop = True
         arm.stop()
         ep.wait()
         leader.disconnect()

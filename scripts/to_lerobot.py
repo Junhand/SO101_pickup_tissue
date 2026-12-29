@@ -152,9 +152,14 @@ def main() -> None:
             continue
         e["operator"] = op
         if args.goal:
-            e["target"] = grasp_target(e)
-            if e["target"] is None:
-                continue
+            if e["meta"].get("goal_xy"):                 # テレオペで、先に選んだ豆 (印を見ながら掴んだデモ)
+                e["target"] = tuple(e["meta"]["goal_xy"])
+            else:                                        # 印のなかったデモ: 掴んだ豆 = 閉じた瞬間の手先から、豆の位置へ直す
+                tgt = grasp_target(e)
+                if tgt is None:
+                    continue
+                from tissue_pickup.vision.wrist_mark import BEAN_FROM_TIP
+                e["target"] = (tgt[0] + BEAN_FROM_TIP[0], tgt[1] + BEAN_FROM_TIP[1])
             bx = e["meta"].get("bean_xy")
             print(f"  目標 {d.name}: x={e['target'][0]:.3f} y={e['target'][1]:.3f}" + (f" (台本が選んだ豆 {bx[0]:.3f},{bx[1]:.3f} との差 {1000 * np.hypot(e['target'][0] - bx[0], e['target'][1] - bx[1]):.0f}mm)" if bx else ""))
         eps.append(e)

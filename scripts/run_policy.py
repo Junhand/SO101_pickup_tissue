@@ -62,7 +62,7 @@ def read_camera(name: str) -> torch.Tensor:
 
 
 GOAL = {"xy": None, "needed": False}      # 目標の豆 (閉じる瞬間の手先の x, y [m])。入力に observation.environment_state があるモデルが使う
-GOAL_OFFSET = (0.0033, -0.0095)           # 台本が検出した豆の位置 → 閉じる瞬間の手先の位置 (台本の成功 11 件の実測の平均。y は ±3mm、x は ±9mm)
+GOAL_OFFSET = (0.0, 0.0)                  # 目標 = 台本が検出した豆の位置 (印は、豆の上。学習データも、豆の位置で作る)
 
 
 MARK = {"on": False, "marker": None, "z": 0.0}      # 学習データが、印つき (to-lerobot --mark) のとき、推論でも、同じ印を描く
