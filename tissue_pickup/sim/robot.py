@@ -15,6 +15,7 @@ Arm (tissue_pickup/robot/arm.py) へ、robot として渡す。Arm の経路計�
 from __future__ import annotations
 
 import os
+import time
 
 import cv2
 import mujoco
@@ -68,6 +69,9 @@ class SimRobot:
         self.top = config.FLOOR_Z + wg.SURFACE_H
         self._marker = WristMarker()
         self._renderer = None
+        self.epoch = time.time()               # 記録の時刻の基準 (実時間の起点 + シミュレーターの時間)
+        self.rec: dict | None = None
+        self.last_grasp_xy: tuple[float, float] | None = None
         hand = cv2.imread(str(config.ROOT / "assets" / "sim_hand.png"), cv2.IMREAD_UNCHANGED)
         self._hand = None if hand is None else (hand[..., :3], hand[..., 3] > 0)
         self._place_beans()
@@ -109,6 +113,7 @@ class SimRobot:
                     print(f"    [sim 閉じ] 先端 z={tip[2]:.4f} (豆の高さ {z_bean:.4f}) 最寄りの豆: 爪の間 {ds[0]:.1f} mm / 先の向き {ds[1]:.1f} mm (許容 {TOL_ACROSS * 1000:.0f} / {TOL_ALONG * 1000:.0f})", flush=True)
                 if best is not None:
                     self.held = best
+                    self.last_grasp_xy = (float(self.beans[best][0]), float(self.beans[best][1]))   # 真の豆の位置 (学習の目標)
                     self.held_offset = np.array(self.beans[best][:2]) - tip[:2]
         else:
             if g > RELEASE_G:
@@ -139,6 +144,8 @@ class SimRobot:
             self.t += step
             self._update_grasp(self._prev_g, self.gripper)
             self._prev_g = self.gripper
+            if self.rec is not None and self.t >= self.rec["next"]:
+                self._capture()
         # 古い指令を捨てる。いま有効な指令 (遅れの分だけ前の最後のもの) は残す
         n = sum(1 for c in self._cmds if c[0] <= self.t - self.delay)
         self._cmds = self._cmds[max(n - 1, 0):]   # (グリッパーの遅れは、腕より短いので、同じ長さだけ残せば足りる)
@@ -159,6 +166,26 @@ class SimRobot:
         ctrl = np.radians([float(action[f"arm_{j}.pos"]) for j in kin.ARM_JOINTS])
         self._cmds.append((self.t, ctrl, float(action["arm_gripper.pos"])))
         return action
+
+    def sim_time(self) -> float:
+        return self.epoch + self.t
+
+    # ------------------------------------------------------------ 学習用の記録 (tissue_pickup/recording.py が呼ぶ)
+    def start_recording(self, fps: float = 30.0) -> None:
+        self.rec = {"fps": fps, "next": self.t, "frames": [], "states": [], "t": []}
+        self.last_grasp_xy = None
+
+    def _capture(self) -> None:
+        r = self.rec
+        ok, jpg = cv2.imencode(".jpg", self.render_wrist(), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        r["frames"].append(jpg.tobytes())
+        r["states"].append(self.get_observation())
+        r["t"].append(self.sim_time())
+        r["next"] += 1.0 / r["fps"]
+
+    def stop_recording(self) -> dict | None:
+        rec, self.rec = self.rec, None
+        return rec
 
     def tip(self) -> dict:
         return kin.pose_of({j: float(np.degrees(self.data.qpos[a])) for j, a in zip(kin.ARM_JOINTS, self.adr)})

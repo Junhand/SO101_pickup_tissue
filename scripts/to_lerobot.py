@@ -40,16 +40,16 @@ def read_index(p: Path) -> tuple[np.ndarray, list[int]]:
     return np.array([float(r["time"]) for r in rows]), [int(r["seq"]) for r in rows]
 
 
-def load(d: Path) -> dict | None:
+def load(d: Path, front: bool = True) -> dict | None:
     try:
         meta = json.loads((d / "meta.json").read_text())
         st = read_jsonl(d / "state.jsonl")
         ac = read_jsonl(d / "actions.jsonl")
         tw, sw = read_index(d / "gemini" / "index.csv")
-        tf, sf = read_index(d / "d435" / "index.csv")
+        tf, sf = read_index(d / "d435" / "index.csv") if front else (np.array([]), [])
     except (OSError, ValueError, KeyError):
         return None
-    if len(st) < 30 or len(ac) < 30 or len(tw) < 30 or len(tf) < 30:
+    if len(st) < 30 or len(ac) < 30 or len(tw) < 30 or (front and len(tf) < 30):
         return None
     return {"dir": d, "meta": meta, "t_state": np.array([r["t"] for r in st]),
             "state": np.array([[r["pos"][j] for j in JOINTS] for r in st]),
@@ -79,14 +79,15 @@ def interp(t: np.ndarray, tt: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.stack([np.interp(t, tt, v[:, i]) for i in range(v.shape[1])], axis=1)
 
 
-def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False):
+def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False, front: bool = True):
     """各コマ (時刻、画像 2 枚、状態、指令、電流、負荷)。範囲は、全データが揃う区間。"""
-    t0 = max(ep["wrist"][0][0], ep["front"][0][0], ep["t_state"][0], ep["t_act"][0])
-    t1 = min(ep["wrist"][0][-1], ep["front"][0][-1], ep["t_state"][-1], ep["t_act"][-1])
+    ft = [ep["front"][0]] if front else []
+    t0 = max(ep["wrist"][0][0], *(x[0] for x in ft), ep["t_state"][0], ep["t_act"][0])
+    t1 = min(ep["wrist"][0][-1], *(x[-1] for x in ft), ep["t_state"][-1], ep["t_act"][-1])
     n = int((t1 - t0) * fps)
     t = t0 + np.arange(n) / fps
     iw = np.clip(np.searchsorted(ep["wrist"][0], t, side="right") - 1, 0, None)
-    jf = np.clip(np.searchsorted(ep["front"][0], t, side="right") - 1, 0, None)
+    jf = np.clip(np.searchsorted(ep["front"][0], t, side="right") - 1, 0, None) if front else None
     state, act = interp(t, ep["t_state"], ep["state"]), interp(t, ep["t_act"], ep["act"])
     ni = np.clip(np.searchsorted(ep["t_state"], t), 0, len(ep["t_state"]) - 1)
     d = ep["dir"]
@@ -99,7 +100,7 @@ def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False):
         marker, zb = wrist_mark.WristMarker(), wg.bean_center_z()
     for k in range(n):
         w = cv2.imread(str(d / "gemini" / f"{ep['wrist'][1][iw[k]]:07d}.jpg"))
-        f = cv2.imread(str(d / "d435" / f"{ep['front'][1][jf[k]]:07d}.jpg"))
+        f = cv2.imread(str(d / "d435" / f"{ep['front'][1][jf[k]]:07d}.jpg")) if front else True
         if w is None or f is None:
             continue
         extra = {}
@@ -109,7 +110,9 @@ def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False):
         w_rgb = cv2.cvtColor(w, cv2.COLOR_BGR2RGB)
         if mark:                                   # 目標の豆に、印 (青い点) を描く。いまの関節の実測から、画素を計算する
             w_rgb = wrist_mark.draw_mark(w_rgb, marker, dict(zip(kin.ARM_JOINTS, state[k][:5])), (tx, ty), zb)
-        yield {**extra, "observation.images.wrist": w_rgb, "observation.images.front": cv2.cvtColor(f, cv2.COLOR_BGR2RGB),
+        if front:
+            extra["observation.images.front"] = cv2.cvtColor(f, cv2.COLOR_BGR2RGB)
+        yield {**extra, "observation.images.wrist": w_rgb,
                "observation.state": state[k].astype(np.float32), "action": act[k].astype(np.float32),
                "effort.current": ep["cur"][ni[k]].astype(np.float32), "effort.load": ep["load"][ni[k]].astype(np.float32),
                "task": TASK}
@@ -126,6 +129,7 @@ def main() -> None:
     ap.add_argument("--since", default="", help="この名前 (日時) 以降のエピソードだけ (例 20261226_085000)。ロボットの記録は、露出の固定後が揃っている")
     ap.add_argument("--goal", action="store_true", help="目標の豆の位置 (掴んだ豆 − いまの手先、x と y [m]) を、observation.environment_state として足す。ACT は、これも入力に使う")
     ap.add_argument("--mark", action="store_true", help="手首カメラの画像に、目標の豆の印 (青い点) を描く (--goal を含む)。画像から、どの豆かが分かる")
+    ap.add_argument("--no-front", action="store_true", help="前面カメラを使わない (手首カメラだけ)。シミュレーターの記録 (output/sim_episodes) は、手首カメラだけ")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()
@@ -142,7 +146,7 @@ def main() -> None:
     for d in sorted(Path(args.root).iterdir()):
         if not d.is_dir() or d.name.startswith("test_") or d.name.split("_", 1)[-1] < args.since:
             continue
-        e = load(d)
+        e = load(d, front=not args.no_front)
         if e is None:
             continue
         op = e["meta"].get("operator", "robot")
@@ -169,15 +173,16 @@ def main() -> None:
         raise SystemExit("❌ 対象のエピソードがありません")
     img = {"dtype": "video", "shape": (480, 640, 3), "names": ["height", "width", "channels"]}
     vec = lambda: {"dtype": "float32", "shape": (6,), "names": JOINTS}
-    features = {"observation.images.wrist": img, "observation.images.front": dict(img), "observation.state": vec(), "action": vec(),
-                "effort.current": vec(), "effort.load": vec()}
+    features = {"observation.images.wrist": img, "observation.state": vec(), "action": vec(), "effort.current": vec(), "effort.load": vec()}
+    if not args.no_front:
+        features["observation.images.front"] = dict(img)
     if args.goal:
         features["observation.environment_state"] = {"dtype": "float32", "shape": (2,), "names": ["dx", "dy"]}
     ds = LeRobotDataset.create(args.repo_id, args.fps, features, root=out, robot_type="so101_follower", use_videos=True)
     src, total = [], 0
     for i, e in enumerate(eps):
         n = 0
-        for fr in frames_of(e, args.fps, args.goal, args.mark):
+        for fr in frames_of(e, args.fps, args.goal, args.mark, not args.no_front):
             ds.add_frame(fr)
             n += 1
         ds.save_episode()

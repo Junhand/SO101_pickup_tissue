@@ -16,6 +16,7 @@ Mac 側は、腕への指令 (約 30Hz) と、区間の印 (イベント) と、
 
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 import threading
@@ -46,7 +47,11 @@ def _request(addr: str, msg: bytes, timeout_ms: int = 2000) -> dict | None:
 class Episode:
     def __init__(self, arm, root: Path | None = None, enabled: bool = True, fetch: bool = True):
         self.arm, self.enabled, self.fetch = arm, enabled, fetch
+        self._default_root = root is None
         self.root = Path(root) if root else config.output_dir() / "episodes"
+        self.sim = bool(getattr(arm.robot, "sim", False))      # シミュレーター (tissue_pickup/sim/robot.py): Pi ではなく、SimRobot が記録する
+        if self.sim and self._default_root:
+            self.root = config.output_dir() / "sim_episodes"
         self.name: str | None = None
         self.actions: list = []
         self.events: list = []
@@ -59,7 +64,12 @@ class Episode:
             return None
         self.name = f"{label}_{datetime.now():%Y%m%d_%H%M%S}"
         self.actions, self.events, self.meta = [], [], dict(meta)
-        self.t0 = time.time()
+        self.t0 = self.arm.now()
+        if self.sim:
+            self.status = {"sim": {"ok": True}}
+            self.arm.robot.start_recording()
+            self.arm.action_log = self.actions
+            return self.name
         targets = {"host": config.sensor_addr("battery"), **{c: config.sensor_addr(c) for c in CAMERAS}}
         self.status = {k: _request(a, f"rec_start:{self.name}".encode()) for k, a in targets.items()}
         bad = [k for k, v in self.status.items() if not (v and v.get("ok"))]
@@ -70,12 +80,14 @@ class Episode:
 
     def event(self, name: str, **info) -> None:
         if self.name is not None:
-            self.events.append({"t": time.time(), "name": name, **info})
+            self.events.append({"t": self.arm.now(), "name": name, **info})
 
     def finish(self, success: bool, **meta) -> Path | None:
         if self.name is None:
             return None
         self.arm.action_log = None
+        if self.sim:
+            return self._finish_sim(success, meta)
         stops = {"host": config.sensor_addr("battery"), **{c: config.sensor_addr(c) for c in CAMERAS}}
         counts = {k: _request(a, b"rec_stop") for k, a in stops.items()}
         d = self.root / self.name
@@ -96,6 +108,37 @@ class Episode:
             self._threads.append(t)
         return d
 
+    def _finish_sim(self, success: bool, meta: dict) -> Path:
+        """シミュレーターの記録を、実機と同じ形式で書く (手首カメラだけ。前面カメラは、シミュレーターにない)。"""
+        rec = self.arm.robot.stop_recording()
+        d = self.root / self.name
+        (d / "gemini").mkdir(parents=True, exist_ok=True)
+        for i, jpg in enumerate(rec["frames"]):
+            (d / "gemini" / f"{i:07d}.jpg").write_bytes(jpg)
+        with (d / "gemini" / "index.csv").open("w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["seq", "time"])
+            for i, t in enumerate(rec["t"]):
+                w.writerow([i, f"{t:.4f}"])
+        with (d / "state.jsonl").open("w") as f:
+            for t, o in zip(rec["t"], rec["states"]):
+                f.write(json.dumps({"t": t, "pos": {k[4:-4]: round(v, 3) for k, v in o.items()}, "load": {}, "current": {}}) + "\n")
+        with (d / "actions.jsonl").open("w") as f:
+            for t, q, g in self.actions:
+                f.write(json.dumps({"t": t, "q": [round(float(v), 3) for v in q], "grip": round(float(g), 3)}) + "\n")
+        with (d / "events.jsonl").open("w") as f:
+            for e in self.events:
+                f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        extra = {"sim": True}
+        gxy = self.arm.robot.last_grasp_xy
+        if success and gxy is not None:
+            extra["goal_xy"] = [round(gxy[0], 4), round(gxy[1], 4)]         # 真の豆の位置 (学習の目標)
+        info = {"name": self.name, "success": bool(success), "start": self.t0, "end": self.arm.now(), "actions": len(self.actions),
+                "frames": len(rec["frames"]), **self.meta, **extra, **meta}
+        (d / "meta.json").write_text(json.dumps(info, ensure_ascii=False, indent=1))
+        self.name = None
+        return d
+
     def _pull(self, name: str) -> None:
         host = f"pi@{config.remote_ip()}"
         r = subprocess.run(["scp", "-rq", "-o", "BatchMode=yes", f"{host}:recordings/{name}", str(self.root)], capture_output=True)
@@ -109,6 +152,10 @@ class Episode:
         if self.name is None:
             return
         self.arm.action_log = None
+        if self.sim:
+            self.arm.robot.stop_recording()
+            self.name = None
+            return
         for k, addr in {"host": config.sensor_addr("battery"), **{c: config.sensor_addr(c) for c in CAMERAS}}.items():
             _request(addr, b"rec_stop")
         host = f"pi@{config.remote_ip()}"

@@ -94,6 +94,7 @@ class Arm:
         self.robot, self.cfg = robot, cfg or ArmConfig.load()
         # シミュレーターの腕 (tissue_pickup/sim/robot.py) は、自分の時間を持つ
         self.clock, self.sleep = getattr(robot, "sim_clock", clock), getattr(robot, "sim_sleep", sleep)
+        self.now = getattr(robot, "sim_time", time.time)      # 記録用の時刻 (実機は、実時間)
         self.integ = np.zeros(len(kin.ARM_JOINTS))
         self.plan: np.ndarray | None = None     # 最後に目標にした関節角
         self.grip_cmd: float | None = None
@@ -144,7 +145,7 @@ class Arm:
         action = {f"arm_{j}.pos": float(v) for j, v in zip(kin.ARM_JOINTS, arm_cmd)}
         action |= {"arm_gripper.pos": float(grip), "x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0}
         if self.action_log is not None:
-            self.action_log.append((time.time(), np.array(arm_cmd, float), float(grip)))
+            self.action_log.append((self.now(), np.array(arm_cmd, float), float(grip)))
         self.robot.send_action(action)
 
     def _vec(self, q: dict) -> np.ndarray:
