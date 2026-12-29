@@ -117,6 +117,8 @@ def main() -> None:
     ap.add_argument("--near-z", type=float, default=0.028, help="--mark で、豆の上に置く手先の高さ [m]")
     ap.add_argument("--free-min", type=float, default=0.0, help="--mark で、豆を選ぶときの、周りの豆までの距離の下限 (直径の何倍)。既定 0 = 孤立を問わず、手先に一番近い豆")
     ap.add_argument("--lat-min", type=float, default=0.0, help="--mark で、左右の豆までの距離の下限 (直径の何倍)")
+    ap.add_argument("--no-auto-place", action="store_true", help="g (掴んだ → あとは自動で右の皿へ運ぶ) を使わない。運ぶところも、リーダーで操作する")
+    ap.add_argument("--drop", nargs=3, type=float, default=(0.203, -0.16, 0.02), metavar=("X", "Y", "Z"), help="自動で運ぶとき、放す位置 (右の皿)")
     ap.add_argument("--no-fetch", action="store_true", help="Pi からのコピーをしない (後でまとめてコピーする)")
     args = ap.parse_args()
 
@@ -145,6 +147,45 @@ def main() -> None:
         a = leader.get_action()
         return np.array([float(a[f"{j}.pos"]) for j in joints]), float(a["gripper.pos"])
 
+    def align_leader(msg: str) -> None:
+        """リーダーを、ロボットの姿勢に合わせるまで、追従しない。点が、豆からずれていれば、a/d/w/x で動かせる。"""
+        nonlocal target, last
+        print(msg)
+        while True:
+            if viewer is not None:
+                viewer.q = arm.measured()
+                vk = viewer.show()
+                if vk and vk in "adwx" and target is not None:
+                    viewer.nudge({"a": -6, "d": 6}.get(vk, 0), {"w": -6, "x": 6}.get(vk, 0))
+                    target = (viewer.goal[0], viewer.goal[1], target[2], target[3], target[4])
+            diff = {j: round(float(l - m), 1) for j, l, m in zip(joints, leader_cmd()[0], arm._vec(arm.measured())) if abs(l - m) > MAX_START_DIFF_DEG}
+            if not diff:
+                break
+            print(f"  リーダー − ロボット [度]: {diff}", end="\r", flush=True)
+            time.sleep(0.2)
+        arm.integ = np.zeros(len(joints))
+        last = None
+
+    def auto_place() -> None:
+        """掴んだ後を、自動で行う: 持ち上げる → 右の皿へ運ぶ → 放す (台本と同じ)。"""
+        from tissue_pickup.picking import wrist_grasp as wg
+        spots = [(0.0, 0.0), (-0.03, 0.0), (0.0, 0.03), (-0.03, 0.03), (-0.015, 0.015), (0.0, 0.05), (-0.03, 0.05), (-0.05, 0.02)]
+        ox, oy = spots[count["ok"] % len(spots)]
+        dx, dy, dz = args.drop[0] + ox, args.drop[1] + oy, args.drop[2]
+        p = kin.pose_of(arm.measured())
+        with arm.travel():
+            arm.move_tip(p["x"], p["y"], max(p["z"], 0.045), wg.PITCH, p["roll"])
+            try:
+                arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
+            except kin.IKError:                                     # 届かなければ、基準の位置へ
+                dx, dy = args.drop[0], args.drop[1]
+                arm.move_tip(dx, dy, 0.056, wg.PITCH, 0.0)
+            arm.move_tip(dx, dy, dz, wg.PITCH, 0.0)
+        arm.set_gripper(arm.cfg.gripper_open)
+        time.sleep(0.3)
+        with arm.travel():
+            arm.move_tip(dx, dy, 0.043, wg.PITCH, 0.0)
+
     try:
         while True:
             diff = {j: round(float(l - m), 1) for j, l, m in zip(joints, leader_cmd()[0], arm._vec(arm.measured())) if abs(l - m) > MAX_START_DIFF_DEG}
@@ -152,7 +193,7 @@ def main() -> None:
                 break
             input(f"リーダーとロボットの姿勢の差が大きい関節があります (リーダー - ロボット) [度]: {diff}\nリーダーをロボットの姿勢に近づけて Enter: ")
         arm.integ = np.zeros(len(joints))
-        print("準備完了。ロボットは、リーダーに追従します。\n  " + ("n=豆を選ぶ  " if args.mark else "") + "s=開始  e=終了(成功)  f=終了(失敗)  d=捨てる  q=終了")
+        print("準備完了。ロボットは、リーダーに追従します。\n  " + ("n=豆を選ぶ  " if args.mark else "") + "s=開始  " + ("g=掴んだ(あとは自動で運ぶ)  " if not args.no_auto_place else "") + "e=終了(成功)  f=終了(失敗)  d=捨てる  q=終了")
         recording_now = False
         t_start = 0.0
         while True:
@@ -193,20 +234,8 @@ def main() -> None:
                     tried.append((x, y))
                     viewer.goal, viewer.q = (x, y), arm.measured()
                     print(f"選んだ豆: x={x:.3f} y={y:.3f} (画素 {px})。青い点が、その豆です。リーダーを、ロボットの姿勢に合わせてください")
-                    while True:                                     # リーダーをロボットに合わせるまで、追従しない
-                        viewer.q = arm.measured()
-                        vk = viewer.show()
-                        if vk and vk in "adwx":
-                            viewer.nudge({"a": -6, "d": 6}.get(vk, 0), {"w": -6, "x": 6}.get(vk, 0))
-                            target = (viewer.goal[0], viewer.goal[1], target[2], target[3], target[4])
-                        diff = {j: round(float(l - m), 1) for j, l, m in zip(joints, leader_cmd()[0], arm._vec(arm.measured())) if abs(l - m) > MAX_START_DIFF_DEG}
-                        if not diff:
-                            break
-                        print(f"  リーダー − ロボット [度]: {diff}", end="\r", flush=True)
-                        time.sleep(0.2)
-                    arm.integ = np.zeros(len(joints))
-                    last = None
-                    print("\n合いました。点が豆からずれていたら、画面のウィンドウ上で a (左) d (右) w (上) x (下) を押して、点を豆に合わせてください。s で記録を始めます")
+                    align_leader("")
+                    print("合いました。点が豆からずれていたら、画面のウィンドウ上で a (左) d (右) w (上) x (下) を押して、点を豆に合わせてください。s で記録を始めます")
             elif key == "s" and not recording_now:
                 if args.mark and target is None:
                     print("先に n で、豆を選んでください")
@@ -215,6 +244,32 @@ def main() -> None:
                 name = ep.start(args.label, operator="human", **meta)
                 recording_now, t_start = True, time.perf_counter()
                 print(f"🔴 記録開始: {name}")
+            elif key == "g" and recording_now and not args.no_auto_place:
+                gv = arm.measured()["gripper"]
+                if not (arm.cfg.grasp_margin < gv - arm.cfg.gripper_empty_closed and gv < arm.cfg.grasp_max):
+                    print(f"⚠️ 豆を挟んでいません (グリッパー {gv:.1f}。空で閉じると {arm.cfg.gripper_empty_closed})。掴んでから g を押してください")
+                    continue
+                print("掴めています。ここからは自動で、右の皿へ運んで、放します (リーダーは、動かさないでください)")
+                ep.event("auto_place_start")
+                try:
+                    auto_place()
+                    ep.event("auto_place_end")
+                    d = ep.finish(True, reason=None, duration_s=round(time.perf_counter() - t_start, 2), auto_place=True)
+                    count["ok"] += 1
+                    tried.clear()
+                    print(f"保存: {d} (成功、{time.perf_counter() - t_start:.1f} 秒)  成功 {count['ok']} / 失敗 {count['ng']}")
+                except (kin.IKError, arm_control.ArmError) as e:
+                    print(f"■ 自動で運べませんでした: {e}")
+                    d = ep.finish(False, reason=type(e).__name__, duration_s=round(time.perf_counter() - t_start, 2))
+                    count["ng"] += 1
+                recording_now = False
+                if viewer is not None:
+                    target, viewer.goal = None, None
+                from tissue_pickup.picking import wrist_grasp as wg
+                with arm.travel():
+                    arm.move_tip(0.20, 0.06, 0.05, wg.PITCH, 0.0)    # 探す姿勢へ戻る
+                align_leader("リーダーを、ロボットの姿勢 (探す姿勢) に合わせてください。合ったら、n で、次の豆を選びます")
+                print("\n合いました")
             elif key in ("e", "f", "d") and recording_now:
                 recording_now = False
                 if viewer is not None:
