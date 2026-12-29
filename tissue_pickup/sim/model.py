@@ -35,9 +35,8 @@ def load(strip_meshes: bool = True) -> mujoco.MjModel:
     return mujoco.MjModel.from_xml_string(_urdf_xml(strip_meshes))
 
 
-def load_actuated(kp: dict, kv: dict, damping: float = 0.0, armature: float = 0.01, strip_meshes: bool = True) -> mujoco.MjModel:
-    """関節ごとの位置アクチュエータ (サーボ) を足したモデル。kp [Nm/rad]、kv [Nm·s/rad] は関節名ごと。ctrl は [rad]。"""
-    spec = mujoco.MjSpec.from_string(_urdf_xml(strip_meshes))
+def add_actuators(spec: mujoco.MjSpec, kp: dict, kv: dict, damping: float = 0.0, armature: float = 0.01) -> None:
+    """関節ごとの位置アクチュエータ (サーボ) を足す。kp [Nm/rad]、kv [Nm·s/rad] は関節名ごと。ctrl は [rad]。"""
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST   # 軽いリンクの関節で、粘性が、発散しないように
     for name in kin.ARM_JOINTS:
         spec.joint(name).armature = armature   # サーボの回転子の慣性
@@ -48,6 +47,11 @@ def load_actuated(kp: dict, kv: dict, damping: float = 0.0, armature: float = 0.
         a.biastype = mujoco.mjtBias.mjBIAS_AFFINE
         a.forcerange = [-3.0, 3.0]
         a.forcelimited = 1
+
+
+def load_actuated(kp: dict, kv: dict, damping: float = 0.0, armature: float = 0.01, strip_meshes: bool = True) -> mujoco.MjModel:
+    spec = mujoco.MjSpec.from_string(_urdf_xml(strip_meshes))
+    add_actuators(spec, kp, kv, damping, armature)
     return spec.compile()
 
 

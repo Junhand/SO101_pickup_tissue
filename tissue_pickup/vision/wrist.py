@@ -13,6 +13,8 @@ from tissue_pickup import sensors
 def frame(robot=None, depth: bool = False) -> dict | None:
     """{"color": BGR, "depth": [m] または None, "source": "gemini"|"lekiwi"}。どちらも無ければ None。
     depth=False (既定) は、カラーだけを JPEG で受け取る (速い)。深度が要るときだけ True。"""
+    if getattr(robot, "sim", False):      # シミュレーターの腕 (tissue_pickup/sim/robot.py): MuJoCo で描いた画像
+        return {"color": robot.render_wrist(), "depth": None, "source": "sim"}
     try:
         f = sensors.fetch("gemini", timeout_ms=1500, jpeg=not depth)
         depth = None

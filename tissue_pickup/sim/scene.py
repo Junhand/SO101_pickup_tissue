@@ -22,9 +22,9 @@ from tissue_pickup.vision.wrist_mark import WristMarker
 
 IMG_W, IMG_H = 640, 480
 FLOOR_RGBA = (0.55, 0.38, 0.22, 1.0)       # 木目の床 (平均の色)
-PLATE_RGBA = (0.93, 0.93, 0.92, 1.0)
-BEAN_RGBA = (0.80, 0.68, 0.42, 1.0)
-BEAN_AXES = (0.0055, 0.0040, 0.0035)       # 大豆の半軸 [m] (長さ 約 11mm、幅 8mm、厚み 7mm)
+PLATE_RGBA = (0.80, 0.81, 0.82, 1.0)
+BEAN_RGBA = (0.78, 0.66, 0.44, 1.0)
+BEAN_AXES = (0.0045, 0.0038, 0.0033)       # 大豆の半軸 [m] (長さ 約 9mm、幅 7.6mm、厚み 6.6mm。BEAN_MM=8 に合わせた)
 
 SCENE_PATH = config.ROOT / "assets" / "sim_scene.json"      # scripts/sim_fit_plates.py が書く
 
@@ -63,7 +63,26 @@ def camera_pose() -> tuple[np.ndarray, np.ndarray]:
     return m.cam_in_hand, R
 
 
-def build(plates: dict | None = PLATES, beans: list[tuple[float, float]] = ()) -> mujoco.MjModel:
+def scatter_beans(rng: np.random.Generator, n: int, center: tuple[float, float], sigma: float, min_gap: float = 0.0075,
+                  plate: str = "left") -> list[tuple[float, float, float]]:
+    """皿の上に、豆を n 粒、ガウス分布の山で置く (豆どうしは min_gap [m] より近づけない)。[(x, y, 向き [度])]。"""
+    p = PLATES[plate]
+    out: list[tuple[float, float, float]] = []
+    for _ in range(n * 200):
+        if len(out) >= n:
+            break
+        x, y = rng.normal(center[0], sigma), rng.normal(center[1], sigma)
+        c, s_ = np.cos(np.radians(p["yaw"])), np.sin(np.radians(p["yaw"]))
+        dx, dy = x - p["xy"][0], y - p["xy"][1]
+        if (((c * dx + s_ * dy) / (p["ab"][0] - 0.02)) ** 2 + ((-s_ * dx + c * dy) / (p["ab"][1] - 0.02)) ** 2) > 1:
+            continue                                         # 皿の縁の外 (縁から 2cm 内側まで)
+        if any(np.hypot(x - ox, y - oy) < min_gap for ox, oy, _ in out):
+            continue
+        out.append((float(x), float(y), float(rng.uniform(0, 180))))
+    return out
+
+
+def build(plates: dict | None = PLATES, beans: list[tuple[float, ...]] = (), servo: tuple[float, float] | None = None) -> mujoco.MjModel:
     spec = mujoco.MjSpec.from_string(sim._urdf_xml())
     spec.compiler.discardvisual = False
     spec.visual.headlight.ambient = [0.55, 0.55, 0.55]     # 影の少ない、均一な明るさ (実機の室内の画像に近づける)
@@ -83,9 +102,11 @@ def build(plates: dict | None = PLATES, beans: list[tuple[float, float]] = ()) -
         pl.size = [a, b, (top - floor_z) / 2]
         pl.quat = [np.cos(np.radians(p["yaw"]) / 2), 0, 0, np.sin(np.radians(p["yaw"]) / 2)]
         pl.contype = pl.conaffinity = 0
-    for i, (x, y) in enumerate(beans):
+    for i, b in enumerate(beans):
+        x, y = b[0], b[1]
+        yaw = np.radians(b[2]) if len(b) > 2 else 0.0
         bg = world.add_geom(name=f"bean_{i}", type=mujoco.mjtGeom.mjGEOM_ELLIPSOID, size=list(BEAN_AXES),
-                            pos=[x, y, top + BEAN_AXES[2]], rgba=BEAN_RGBA)
+                            pos=[x, y, top + BEAN_AXES[2]], quat=[np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)], rgba=BEAN_RGBA)
         bg.contype = bg.conaffinity = 0
     pos, R = camera_pose()
     quat = np.zeros(4)
@@ -93,4 +114,6 @@ def build(plates: dict | None = PLATES, beans: list[tuple[float, float]] = ()) -
     tip = [b for b in spec.bodies if b.name == kin.TIP_LINK][0]
     cam = tip.add_camera(name="wrist", pos=list(pos), quat=list(quat))
     cam.fovy = float(np.degrees(2 * np.arctan(IMG_H / 2 / WristMarker().g.f)))
+    if servo is not None:
+        sim.add_actuators(spec, {j: servo[0] for j in kin.ARM_JOINTS}, {j: servo[1] for j in kin.ARM_JOINTS})
     return spec.compile()
