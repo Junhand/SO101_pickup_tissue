@@ -62,7 +62,7 @@ def read_camera(name: str) -> torch.Tensor:
 
 
 GOAL = {"xy": None, "needed": False}      # 目標の豆 (閉じる瞬間の手先の x, y [m])。入力に observation.environment_state があるモデルが使う
-GOAL_OFFSET = (0.0, 0.0)                  # 目標 = 台本が検出した豆の位置 (印は、豆の上。学習データも、豆の位置で作る)
+from tissue_pickup.vision.wrist_mark import DETECT_TO_BEAN as GOAL_OFFSET     # 検出した位置 → 豆の位置 (閉じた瞬間の手先)
 
 
 MARK = {"on": False, "marker": None, "z": 0.0}      # 学習データが、印つき (to-lerobot --mark) のとき、推論でも、同じ印を描く
@@ -113,7 +113,8 @@ def go_near_bean(arm, z: float = 0.028, free_min: float = 0.0, lat_min: float = 
         raise SystemExit("大豆が見つかりません")
     _, b, x, y = cands[0]
     print(f"▶ 豆の真上へ動かします: x={x:.3f} y={y:.3f} (画素 {b.x:.0f},{b.y:.0f})")
-    GOAL["xy"] = (x + GOAL_OFFSET[0], y + GOAL_OFFSET[1])
+    x, y = x + GOAL_OFFSET[0], y + GOAL_OFFSET[1]        # 検出のずれを直して、豆の位置にする
+    GOAL["xy"] = (x, y)
     with arm.travel():
         arm.move_tip(x, y, 0.041, wg.PITCH, 0.0)      # まず、いつもの接近の高さ
         arm.move_tip(x, y, z, wg.PITCH, 0.0)

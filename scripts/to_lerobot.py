@@ -159,7 +159,7 @@ def main() -> None:
                 if tgt is None:
                     continue
                 from tissue_pickup.vision.wrist_mark import BEAN_FROM_TIP
-                e["target"] = (tgt[0] + BEAN_FROM_TIP[0], tgt[1] + BEAN_FROM_TIP[1])
+                e["target"] = (tgt[0] + BEAN_FROM_TIP[0], tgt[1] + BEAN_FROM_TIP[1])     # 豆 = 閉じた瞬間の手先
             bx = e["meta"].get("bean_xy")
             print(f"  目標 {d.name}: x={e['target'][0]:.3f} y={e['target'][1]:.3f}" + (f" (台本が選んだ豆 {bx[0]:.3f},{bx[1]:.3f} との差 {1000 * np.hypot(e['target'][0] - bx[0], e['target'][1] - bx[1]):.0f}mm)" if bx else ""))
         eps.append(e)

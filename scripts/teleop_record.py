@@ -85,6 +85,8 @@ def pick_target(arm, free_min: float, lat_min: float, near_z: float, tried: list
     if not cands:
         return None
     _, b, x, y = cands[0]
+    from tissue_pickup.vision.wrist_mark import DETECT_TO_BEAN
+    x, y = x + DETECT_TO_BEAN[0], y + DETECT_TO_BEAN[1]          # 検出のずれを直して、豆の位置にする
     with arm.travel():
         arm.move_tip(x, y, pick_beans.APPROACH_Z, wg.PITCH, 0.0)
         arm.move_tip(x, y, near_z, wg.PITCH, 0.0)
@@ -143,7 +145,7 @@ def main() -> None:
             tick = time.perf_counter()
             if viewer is not None:
                 tick_n += 1
-                if tick_n % 6 == 0:                                 # 約 5Hz で、実測の姿勢を、表示に渡す
+                if tick_n % 3 == 0:                                 # 約 10Hz で、実測の姿勢を、表示に渡す
                     viewer.q = {j: v for j, v in arm.measured().items() if j in joints}
                 viewer.show()
             cmd, grip = leader_cmd()
