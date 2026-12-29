@@ -118,6 +118,8 @@ def main() -> None:
     ap.add_argument("--free-min", type=float, default=0.0, help="--mark で、豆を選ぶときの、周りの豆までの距離の下限 (直径の何倍)。既定 0 = 孤立を問わず、手先に一番近い豆")
     ap.add_argument("--lat-min", type=float, default=0.0, help="--mark で、左右の豆までの距離の下限 (直径の何倍)")
     ap.add_argument("--no-auto-place", action="store_true", help="g (掴んだ → あとは自動で右の皿へ運ぶ) を使わない。運ぶところも、リーダーで操作する")
+    ap.add_argument("--lift-cm", type=float, default=1.5, help="自動判定: 挟んだ位置から、手先がこれだけ上がったら、掴んだと判断する [cm]")
+    ap.add_argument("--hold-s", type=float, default=0.4, help="自動判定: 豆の大きさ分の隙間で、グリッパーが、これだけ続けて止まっていること [秒]")
     ap.add_argument("--drop", nargs=3, type=float, default=(0.203, -0.16, 0.02), metavar=("X", "Y", "Z"), help="自動で運ぶとき、放す位置 (右の皿)")
     ap.add_argument("--no-fetch", action="store_true", help="Pi からのコピーをしない (後でまとめてコピーする)")
     args = ap.parse_args()
@@ -140,12 +142,18 @@ def main() -> None:
     count = {"ok": 0, "ng": 0, "drop": 0}
     viewer = Viewer() if args.mark else None
     target, tried, following, tick_n = None, [], True, 0
+    hold = {"since": None, "z0": 0.0}                  # 自動判定: 豆を挟み始めた時刻と、そのときの手先の高さ
+    qm: dict | None = None                              # 約 10Hz で読む、ロボットの実測
     last: np.ndarray | None = None
     skipped = 0
 
     def leader_cmd() -> tuple[np.ndarray, float]:
         a = leader.get_action()
         return np.array([float(a[f"{j}.pos"]) for j in joints]), float(a["gripper.pos"])
+
+    def is_hold(gv: float) -> bool:
+        """豆を挟んでいる: グリッパーの実測が、空で閉じた値より、豆の大きさ分だけ開いて止まっている (上限 6)。"""
+        return arm.cfg.grasp_margin < gv - arm.cfg.gripper_empty_closed and gv < min(arm.cfg.grasp_max, 6.0)
 
     def align_leader(msg: str) -> None:
         """リーダーを、ロボットの姿勢に合わせるまで、追従しない。点が、豆からずれていれば、a/d/w/x で動かせる。"""
@@ -193,15 +201,27 @@ def main() -> None:
                 break
             input(f"リーダーとロボットの姿勢の差が大きい関節があります (リーダー - ロボット) [度]: {diff}\nリーダーをロボットの姿勢に近づけて Enter: ")
         arm.integ = np.zeros(len(joints))
-        print("準備完了。ロボットは、リーダーに追従します。\n  " + ("n=豆を選ぶ  " if args.mark else "") + "s=開始  " + ("g=掴んだ(あとは自動で運ぶ)  " if not args.no_auto_place else "") + "e=終了(成功)  f=終了(失敗)  d=捨てる  q=終了")
+        print("準備完了。ロボットは、リーダーに追従します。\n  " + ("n=豆を選ぶ  " if args.mark else "") + "s=開始  " + ("掴んだら自動で運ぶ (g で手動)  " if not args.no_auto_place else "") + "e=終了(成功)  f=終了(失敗)  d=捨てる  q=終了")
         recording_now = False
         t_start = 0.0
         while True:
             tick = time.perf_counter()
+            tick_n += 1
+            auto_trigger = False
+            if tick_n % 3 == 0 and (viewer is not None or (recording_now and not args.no_auto_place)):
+                qm = arm.measured()                                 # 約 10Hz で、実測を読む
+                if viewer is not None:
+                    viewer.q = {j: v for j, v in qm.items() if j in joints}
+                if recording_now and not args.no_auto_place:       # 自動判定: 豆の大きさ分の隙間で止まり、手先が上がった
+                    gv, z = qm["gripper"], kin.pose_of(qm)["z"]
+                    if is_hold(gv):
+                        if hold["since"] is None:
+                            hold["since"], hold["z0"] = time.perf_counter(), z
+                        elif time.perf_counter() - hold["since"] >= args.hold_s and z - hold["z0"] >= args.lift_cm / 100:
+                            auto_trigger = True
+                    else:
+                        hold["since"] = None
             if viewer is not None:
-                tick_n += 1
-                if tick_n % 3 == 0:                                 # 約 10Hz で、実測の姿勢を、表示に渡す
-                    viewer.q = {j: v for j, v in arm.measured().items() if j in joints}
                 vk = viewer.show()
                 if vk in "adwx" and vk and target is not None:
                     viewer.nudge({"a": -6, "d": 6}.get(vk, 0), {"w": -6, "x": 6}.get(vk, 0))
@@ -243,13 +263,16 @@ def main() -> None:
                 meta = {"goal_xy": [round(target[0], 4), round(target[1], 4)], "goal_px": list(target[2]), "free": target[3], "detect_xy": [round(target[4][0], 4), round(target[4][1], 4)]} if args.mark else {}
                 name = ep.start(args.label, operator="human", **meta)
                 recording_now, t_start = True, time.perf_counter()
+                hold["since"] = None
                 print(f"🔴 記録開始: {name}")
-            elif key == "g" and recording_now and not args.no_auto_place:
+            elif (key == "g" or auto_trigger) and recording_now and not args.no_auto_place:
                 gv = arm.measured()["gripper"]
-                if not (arm.cfg.grasp_margin < gv - arm.cfg.gripper_empty_closed and gv < arm.cfg.grasp_max):
+                if not is_hold(gv):
                     print(f"⚠️ 豆を挟んでいません (グリッパー {gv:.1f}。空で閉じると {arm.cfg.gripper_empty_closed})。掴んでから g を押してください")
+                    hold["since"] = None
                     continue
-                print("掴めています。ここからは自動で、右の皿へ運んで、放します (リーダーは、動かさないでください)")
+                hold["since"] = None
+                print(("掴みを検出しました (豆の大きさ分の隙間で、手先が上がった)。" if auto_trigger else "掴めています。") + "ここからは自動で、右の皿へ運んで、放します (リーダーは、動かさないでください)")
                 ep.event("auto_place_start")
                 try:
                     auto_place()
