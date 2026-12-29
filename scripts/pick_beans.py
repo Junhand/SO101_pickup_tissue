@@ -92,6 +92,7 @@ def main() -> None:
                     tip = kin.pose_of(q)
                     cands = candidates(g, tip, q["shoulder_pan"], args.free_min, args.lat_min)
                     cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
+                    cands = [c for c in cands if arm.cfg.x_range[0] <= c[2] <= arm.cfg.x_range[1]]       # 奥すぎる豆は、候補にしない (台座が前に傾く。上限は config の arm.x_range)
                     if cands:
                         break
             if not cands:
