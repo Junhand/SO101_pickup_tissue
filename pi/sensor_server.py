@@ -47,15 +47,20 @@ def open_d435(width=640, height=480, fps=None):
     pipe = rs.pipeline()
     profile = pipe.start(cfg)  # 失敗は例外 → プロセス終了 → 親が再起動
     device = profile.get_device()
-    sensor = device.first_depth_sensor()
-    if sensor.supports(rs.option.emitter_enabled):
-        sensor.set_option(rs.option.emitter_enabled, 0.0)  # 投光なし (赤外線画像に点模様が出ない)
+    depth_scale = None
+    if D435_DEPTH:
+        # 深度を使うときだけ、深度センサーへ制御コマンドを送る。カラーだけのときは、送らない
+        # (2026-12-29: USB コントローラーが落ちる前に、この種の制御コマンド (UVC unit 3) が、応答しなくなった。コマンドを減らして、様子を見る)
+        sensor = device.first_depth_sensor()
+        if sensor.supports(rs.option.emitter_enabled):
+            sensor.set_option(rs.option.emitter_enabled, 0.0)  # 投光なし (赤外線画像に点模様が出ない)
+        depth_scale = sensor.get_depth_scale()
     # 深度をカラー画像の座標に合わせる。逆 (カラーを深度に合わせる) だと、深度が取れない画素 (床の近距離など) が
     # 黒くなり、大豆が写らない。カラーはそのまま残し、深度の欠けは欠けとして扱う。座標系と内部パラメータはカラーのもの。
     align = rs.align(rs.stream.color)
     intr = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
     header = {"ok": True, "width": intr.width, "height": intr.height, "fx": intr.fx, "fy": intr.fy,
-              "ppx": intr.ppx, "ppy": intr.ppy, "depth_scale": sensor.get_depth_scale(),
+              "ppx": intr.ppx, "ppy": intr.ppy, "depth_scale": depth_scale,
               "serial": device.get_info(rs.camera_info.serial_number)}
 
     def grab():
