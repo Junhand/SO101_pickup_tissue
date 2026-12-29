@@ -27,6 +27,7 @@ mise run pick -- --allow-motion --auto --watch --count 10 --fast --speed 1.2
 - [手首カメラだけで掴む](#手首カメラだけで掴む)
 - [今後の方針](#今後の方針-大豆の移動を1-粒-5-秒にする)
 - [シミュレーション環境の調査](#シミュレーション環境の調査-検討中未導入)
+- [デジタルツイン (Real2Sim) の手法のまとめ](#デジタルツイン-real2sim-の手法のまとめ)
 - [ふだんの起動](#ふだんの起動)
 - [オプション](#オプション)
 - [困ったとき](#困ったとき)
@@ -809,6 +810,79 @@ SO101_SIM=1 mise run pick-beans -- --allow-motion -n 10        # 実機の代わ
 3. Colab で、Genesis と ManiSkill3 が動くかだけを、短い試験で確かめる。Isaac は、T4 / L4 で起動するかを確かめてから、判断する。
 
 出典: [Isaac Lab](https://developer.nvidia.com/isaac/lab) / [Isaac Sim の要件](https://docs.isaacsim.omniverse.nvidia.com/6.1.0/installation/requirements.html) / [LeRobot と SO-101 (Isaac Teleop)](https://nvidia.github.io/IsaacTeleop/main/getting_started/lerobot/index.html) / [ManiSkill3](https://arxiv.org/html/2410.00425v1) / [Genesis World](https://github.com/Genesis-Embodied-AI/genesis-world) / [Genesis の Colab 例 (DataCamp)](https://www.datacamp.com/tutorial/genesis-physics-engine-tutorial) / [Isaac Lab: 新しいロボットの追加](https://isaac-sim.github.io/IsaacLab/main/source/tutorials/01_assets/add_new_robot.html) / [cuMotion](https://docs.isaacsim.omniverse.nvidia.com/latest/cumotion/index.html) / [CoEnv](https://arxiv.org/pdf/2604.05484)
+
+## デジタルツイン (Real2Sim) の手法のまとめ
+
+実機の場面を、シミュレーターに写し取って、データ集めや方策の評価に使う手法を、これまでに調べた範囲で、まとめる。**出典を読んだ範囲 (記事、論文の要旨、README) に基づく。論文の本文まで読んでいないものは、その旨を書く。**
+
+### 全体の流れ (どの手法も、ほぼ、この 5 段階)
+
+| 段階 | 内容 | 主な選択肢 |
+|---|---|---|
+| 1. 撮る | 場面を、写真・動画・スキャンで記録する | スマホ動画、魚眼カメラ (200°)、ハンディ SLAM スキャナ、RGB-D、LiDAR |
+| 2. 再構成 | カメラの位置と、見た目・形を求める | COLMAP / OpenMVS、VGGT、3D Gaussian Splatting (3DGS / 3DGUT / 2DGS)、点群 → メッシュ |
+| 3. 動ける形にする | 物体ごとに分け、衝突の形・物理の値を付け、ロボットを置く | 手作業の CAD、メッシュの自動生成 (TRELLIS)、SAM / VLM / LLM による自動化、URDF のロボット |
+| 4. 条件を増やす | 照明・配置・ノイズなどを変える (ドメインランダマイゼーション) | 物の配置、照明、色、センサーノイズ、カメラのずれ、画像の拡張 |
+| 5. 検証する | 実機と同じ結論が出るか、確かめる | 方策の順位の一致、成功率の比較、実機での追試 |
+
+### 手法の比較
+
+| 手法 | 見た目 | 形 (衝突) | 動く物体 | 向く用途 | 注意 | 出典 |
+|---|---|---|---|---|---|---|
+| **スマホ撮影 → 3DGUT → USDZ → Isaac Sim** | 3DGS (写実的) | 別に必要 (3DGS は、見た目だけ) | ロボットを後から挿入 | 背景の写実的な再現。学習は、数分〜数時間 | Isaac Sim は、RT コア付きの GPU が前提 (A100 / H100 は非対応) | NVIDIA ブログ、3DGRUT |
+| **3DGS 背景 + メッシュの物体 + MuJoCo** (YUBI-Real2Sim) | 3DGS の背景に、MuJoCo の物体とロボットを、深度で合成 | 物体を TRELLIS 2.0 で復元し、衝突メッシュを作る | MuJoCo | **方策 (VLA) の評価**。実機と同じ順位が出るか | 成功率の絶対値は合わない (順位だけ) | AIROA |
+| **3DGS + 衝突メッシュの精製** (Sun ら) | 3DGS | 3DGS から、衝突の形を精製。SAM のマスクを 3D へ持ち上げて、意味を付ける | Unity | 少数視点から数分で作り、Franka の持ち上げで検証 | 生の 3DGS は、きれいな表面ではない (ノイズが多い) | arXiv 2601.03200 |
+| **ロボットのリンクを、ガウスにして動かす** (F4R、Robo-GS) | 3DGS + リンクごとのガウス | 2DGS で表面を取り、掃除して使う (Robo-GS) | シミュレーターの姿勢で、リンクのガウスを動かす | 腕が写る画像の再現。位置合わせ (FPFH → Sim3 RANSAC → ICP) で、約 30 分 (F4R) | 掃除と位置合わせの手間 | F4R、Robo-GS |
+| **3DGS + MuJoCo + ROS2** (DISCOVERSE) | 3DGS | メッシュとガウスの対応づけ (Mesh-Gaussian transfer) | MuJoCo | オープンソース。MuJoCo と、直接、つながる、ほぼ唯一の例 | SO-101 に使えるかは、未確認 | DISCOVERSE |
+| **微分可能な描画 + 微分可能な物理で、同時に合わせる** (Splatting Physical Scenes) | 3DGS | 物体のメッシュ | MuJoCo MJX | 形、ロボットの姿勢、物理の値を、実機のデータから同時に最適化 | 実機のデータが要る | arXiv 2506.04120 |
+| **物体・背景・ロボットを、別々のガウスに分解** (ManiSplat) | 分離したガウス | 記述なし | URDF のロボットの、別のガウス | 1 本の動画から、動画の合成 | 6 月のプレプリント。詳細は未読 | 検索結果 |
+| **LLM / VLM で、環境づくりを自動化** (Kudan) | 3DGS / 点群 | LLM が 3D ソフトを操作して、箱で組む。または、物体ごとに形を生成 | 物体単位にして、配置の変更・動きを可能に | 工数の削減 | 傾いた壁、ドアと壁の区別、ノイズ除去は、人の判断が、まだ要る | Kudan |
+| **寸法を測って、箱と円柱で作る** (このプロジェクトの現状) | 実機の画像から合わせる | 簡易形状 | URDF のロボット | 事前の衝突確認、少ない手間 | 形の精度は低い | 本 README |
+
+### 見た目・形・物理の分担 (共通の考え方)
+- **3DGS は、見た目だけ**で、衝突には使えません (Isaac Sim でも、衝突は別のメッシュが要る)。形 (衝突) と物理は、メッシュで別に作る手法が、ほとんどです。
+- 生の 3DGS は、**表面がきれいではない**ので、メッシュにするなら、2DGS などで表面を取って、掃除します。
+- **動く物 (ロボット、物体) は、別に扱う**: ロボットは URDF + シミュレーターの姿勢で描き、背景の 3DGS と、深度で合成します。
+- 小さな物 (豆) は、3DGS で、細かく出るかが、**未確認**です。この README の、豆とピンセットは、**シミュレーターの形 + 実機の画像から貼る (手と爪)** 方式にしています。
+
+### 撮影・姿勢推定の選び方
+- **カメラの姿勢の推定は、COLMAP が、手持ち撮影のベンチマークで、VGGT より、全指標で良かった**(NVS-HO)。VGGT は、速く、少ない視点に強い。VGGT-X が、差を縮めた (完全には、縮まっていない)。
+- **LiDAR は、小さな卓上の物には、向きにくい**: スマホの LiDAR は、小さな部品の精度が、産業用より悪い。写真測量や、深度センサーのほうが、形の精度が、高いという傾向 (卓上の物の、直接の比較は、見つからなかった)。今のロボットの LiDAR は、2D (水平 1 面) で、卓上の 3D 形状は、取れない。
+- 深度センサーは、3DGS の形の補助として、使える (補助に使うと、精度が上がる研究が、複数ある)。Gemini 305 は、4〜100 cm、D435 は、約 17〜28 cm 以上が有効 (近距離は、プリセット次第)。
+
+### 評価: 「順位の再現」と「成功率の再現」は、別 (YUBI-Real2Sim の結果)
+- **9 組の (シーン × タスク) のうち、8 組 (88.9%) で、2 つの方策の順位が、実機と一致**しました。ただし、**成功率の絶対値は、かなりずれます** (例: 実機 70% に対し、シミュレーター 25%)。**シミュレーターは、方策の優劣を見る道具としては使えても、成功率を、そのまま信じるものではありません。**
+- 再構成の品質を、わざと落とすと、一致率が下がります: 穴、浮遊物、変形では、77.8〜88.9%。**フレームを 30% ランダムに落とすと、66.7%** (最大の悪化)。
+- **画質の指標 (PSNR、SSIM、LPIPS、NVS-SQA) では、順位の不一致を、確実には検出できません。**「常に、信頼できる」と答える定数でも、正解率が、最も高かった (35/45)。**画質が良い = 評価に使える、とは、限りません。**
+- 規模は小さい (3 シーン、3 タスク、各 2 方策)。物体の分離、素材、物理パラメータの扱いは、ページに、記述がありません。
+
+### ドメインランダマイゼーションの扱い (Kudan の整理)
+- 変える条件: 物の配置、照明の強さと向き、天候、床面の状態、人や車両の動き、センサーノイズ。画像の拡張 (明るさ、色味、ぼけ、ノイズ) は、環境を作り直さず、軽い。
+- 課題は、**「どの条件を、どこまで増やすか」**です。目的は、環境を、忠実に再現することではなく、**「再現すれば、実機と同じ結論が出る条件」を、見極めること**。
+
+### このプロジェクトでの位置づけ
+
+| 項目 | 今 | 次の候補 |
+|---|---|---|
+| ロボット | URDF (MuJoCo)。実機の記録と、関節で約 1〜2 度、到達点で ±5 mm | STL の追加 (カメラに写るピンセットの形、衝突確認) |
+| 手首カメラ | 既存の校正どおり (床の点が 0.5 画素以内)。**手と爪は、実機の画像を貼る** | 爪を閉じた状態の画像 |
+| 前面カメラ | 設計値 (15° の下向き) | 実測で、位置を合わせる (実機の画像で) |
+| 皿・床 | 皿の位置・向きを、手首カメラの画像の、白い領域の重なりで合わせる。大きさは、見積もり | **3DGS で、背景の見た目を、実機に近づける** (USDZ の取り込みは、Isaac 向け。MuJoCo へは、DISCOVERSE が、参考) |
+| 豆・接触 | 楕円体 + **簡易の把持モデル** (爪の下にあれば、掴んだことにする) | 物理接触。実機の成否で、許容値を合わせる |
+| ランダム化 | 豆の山 (密・疎)、豆のランダム選択、皿の位置 ±1 cm | 照明、色、カメラのずれ、画像のノイズ・ぼけ (記事の考え方) |
+| 評価 | 実機で、掴む部分の成功率 (予定) | **順位の一致** (A と B の優劣が、実機と、一致するか) を、第一の指標にする |
+
+**評価の方針 (YUBI-Real2Sim と Kudan から)**: シミュレーターの結果は、**成功率の絶対値ではなく、条件どうしの優劣 (A と B、固定と多様版)** を、見るのに使います。優劣が、実機と一致するかを、実機で確かめます。画質が良いかどうかは、判断の根拠にしません。
+
+### 出典
+- [YUBI-Real2Sim: 3DGS Scene Verification for Reliable Policy Evaluation (AIRoA、Waseda、arXiv 2610.17521)](https://research.airoa.io/publications/yubi-real2sim/) — 記事を読んだ。論文の本文、図の細部は、未読。
+- [Real2Sim2Realの現在地: 現場スキャンからロボット検証環境へ (Kudan Tech Blog、Zenn)](https://zenn.dev/kudan_jp/articles/a0cb75384f4a83) — AMR 向け。把持や、実機との混合比率の記述は、ない。
+- [Reconstruct a Scene in NVIDIA Isaac Sim Using Only a Smartphone (NVIDIA)](https://developer.nvidia.com/blog/reconstruct-a-scene-in-nvidia-isaac-sim-using-only-a-smartphone/?ncid=so-link-160265)
+- [3DGRUT (nv-tlabs)](https://github.com/nv-tlabs/3dgrut) — README を読んだ。静止した場面のみ。ロボット、物理の記述なし。
+- [F4R (arXiv 2609.35575)](https://arxiv.org/pdf/2609.35575) / [Robo-GS (arXiv 2408.14873)](https://arxiv.org/html/2408.14873v2) / [Splatting Physical Scenes (arXiv 2506.04120)](https://arxiv.org/html/2506.04120v2) / [3DGS Digital Twin for manipulation (arXiv 2601.03200)](https://arxiv.org/html/2601.03200) / [Mirage2Matter (arXiv 2602.00096)](https://arxiv.org/html/2602.00096) / [ArtiTwinSplat (arXiv 2606.24628)](https://arxiv.org/pdf/2606.24628) — 検索結果の要旨まで。本文は、未読。
+- [NVS-HO: COLMAP と VGGT の比較 (arXiv 2602.05822)](https://arxiv.org/pdf/2602.05822) / [VGGT-X (arXiv 2509.25191)](https://arxiv.org/html/2509.25191v2)
+- [Isaac Sim の議論: スプラットは、衝突に使えない](https://github.com/isaac-sim/IsaacSim/discussions/192)
+- [Mobile LiDAR と 3DGS: 小さな物体 (Southampton)](https://eprints.soton.ac.uk/506892/1/VR1027_revision.pdf)
 
 ## ふだんの起動
 
