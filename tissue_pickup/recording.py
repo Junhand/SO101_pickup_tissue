@@ -58,6 +58,10 @@ class Episode:
         self.events: list = []
         self.status: dict = {}
         self._threads: list[threading.Thread] = []
+        if enabled and fetch and not self.sim:
+            t = threading.Thread(target=self._recover_leftovers, daemon=True)      # 前回、コピーできなかった記録を、取り直す
+            t.start()
+            self._threads.append(t)
 
     # ---- 開始と終了
     def start(self, label: str = "ep", **meta) -> str | None:
@@ -151,13 +155,48 @@ class Episode:
         self.name = None
         return d
 
+    RETRIES = 5                  # コピーのやり直しの上限 (間隔は 5, 10, 20, 40 秒)
+    WAIT_S = 1800                # wait() が、コピーを待つ上限 [秒]
+
+    def _remote_counts(self, host: str, name: str) -> tuple[int, int] | None:
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host,
+                            f"d=~/recordings/{name}; ls $d/gemini 2>/dev/null | grep -c jpg; ls $d/d435 2>/dev/null | grep -c jpg"],
+                           capture_output=True, text=True)
+        try:
+            a, b = r.stdout.split()[:2]
+            return int(a), int(b)
+        except ValueError:
+            return None
+
     def _pull(self, name: str) -> None:
+        """Pi の記録を Mac へコピーする。rsync で、足りない分だけ取る。失敗したら、間を置いて、やり直す。
+        Pi 側と、画像の枚数が一致したときだけ、Pi 側を消す (一致しなければ、残して、警告)。"""
         host = f"pi@{config.remote_ip()}"
-        r = subprocess.run(["scp", "-rq", "-o", "BatchMode=yes", f"{host}:recordings/{name}", str(self.root)], capture_output=True)
-        if r.returncode == 0:
-            subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"rm -rf ~/recordings/{name}"], capture_output=True)
-        else:
-            print(f"⚠️ {name} の Pi からのコピーに失敗: {r.stderr.decode()[:120]}", flush=True)
+        dst = self.root / name
+        err = ""
+        for attempt in range(self.RETRIES):
+            if attempt:
+                time.sleep(5 * 2 ** (attempt - 1))
+            r = subprocess.run(["rsync", "-a", "--partial", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=8",
+                                f"{host}:recordings/{name}/", f"{dst}/"], capture_output=True)
+            if r.returncode != 0:
+                err = r.stderr.decode()[:120]
+                continue
+            remote = self._remote_counts(host, name)
+            local = tuple(len([f for f in (dst / c).glob("*.jpg")]) for c in CAMERAS)
+            if remote is not None and remote == local and (dst / "state.jsonl").exists():
+                subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"rm -rf ~/recordings/{name}"], capture_output=True)
+                return
+            err = f"画像の枚数が合いません (Pi {remote} / Mac {local})"
+        print(f"⚠️ {name} の Pi からのコピーに失敗 ({self.RETRIES} 回): {err}。Pi 側は残してあります。次の収集の開始時に、取り直します", flush=True)
+
+    def _recover_leftovers(self) -> None:
+        """前回までに、コピーできなかった記録 (Pi に残っているもの) を、取り直す。"""
+        host = f"pi@{config.remote_ip()}"
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, "ls ~/recordings"], capture_output=True, text=True)
+        for name in r.stdout.split():
+            if name != self.name:
+                self._pull(name)
 
     def discard(self) -> None:
         """記録を止めて、保存しない (Pi 側の分も消す)。"""
@@ -177,4 +216,4 @@ class Episode:
     def wait(self) -> None:
         """バックグラウンドのコピーが終わるのを待つ (終了前に呼ぶ)。"""
         for t in self._threads:
-            t.join(timeout=300)
+            t.join(timeout=self.WAIT_S)
