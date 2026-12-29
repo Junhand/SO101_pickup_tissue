@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import subprocess
 import threading
 import time
@@ -112,6 +113,13 @@ class Episode:
         """シミュレーターの記録を、実機と同じ形式で書く (手首カメラと前面カメラ。前面カメラの位置は、設計値)。"""
         rec = self.arm.robot.stop_recording()
         d = self.root / self.name
+        if not success and not os.environ.get("SO101_SIM_KEEP_FAIL"):      # 失敗は、画像を残さない (容量。SO101_SIM_KEEP_FAIL=1 で残す)
+            d.mkdir(parents=True, exist_ok=True)
+            info = {"name": self.name, "success": False, "start": self.t0, "end": self.arm.now(), "actions": len(self.actions),
+                    "frames": 0, "sim": True, **self.meta, **meta}
+            (d / "meta.json").write_text(json.dumps(info, ensure_ascii=False, indent=1))
+            self.name = None
+            return d
         (d / "gemini").mkdir(parents=True, exist_ok=True)
         for i, jpg in enumerate(rec["frames"]):
             (d / "gemini" / f"{i:07d}.jpg").write_bytes(jpg)

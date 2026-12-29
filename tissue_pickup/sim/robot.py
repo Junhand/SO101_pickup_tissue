@@ -181,9 +181,9 @@ class SimRobot:
 
     def _capture(self) -> None:
         r = self.rec
-        ok, jpg = cv2.imencode(".jpg", self.render_wrist(), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        ok, jpg = cv2.imencode(".jpg", self.render_wrist(), [cv2.IMWRITE_JPEG_QUALITY, 88])
         r["frames"].append(jpg.tobytes())
-        r["front"].append(cv2.imencode(".jpg", self.render_front(), [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes())
+        r["front"].append(cv2.imencode(".jpg", self.render_front(), [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes())
         r["states"].append(self.get_observation())
         r["t"].append(self.sim_time())
         r["next"] += 1.0 / r["fps"]
