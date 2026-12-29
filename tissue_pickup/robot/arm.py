@@ -92,7 +92,8 @@ def _smooth(a: np.ndarray) -> np.ndarray:
 class Arm:
     def __init__(self, robot, cfg: ArmConfig | None = None, clock=time.perf_counter, sleep=time.sleep):
         self.robot, self.cfg = robot, cfg or ArmConfig.load()
-        self.clock, self.sleep = clock, sleep
+        # シミュレーターの腕 (tissue_pickup/sim/robot.py) は、自分の時間を持つ
+        self.clock, self.sleep = getattr(robot, "sim_clock", clock), getattr(robot, "sim_sleep", sleep)
         self.integ = np.zeros(len(kin.ARM_JOINTS))
         self.plan: np.ndarray | None = None     # 最後に目標にした関節角
         self.grip_cmd: float | None = None
@@ -116,7 +117,7 @@ class Arm:
                 "battery_v": self.battery_v()}
 
     def battery_v(self) -> float | None:
-        return battery.cached() if self.cfg.battery_check else None
+        return battery.cached() if self.cfg.battery_check and not getattr(self.robot, "sim", False) else None
 
     def _check_battery(self) -> None:
         v = self.battery_v()

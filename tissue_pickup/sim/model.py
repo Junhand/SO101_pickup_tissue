@@ -18,7 +18,7 @@ from tissue_pickup.robot import kinematics as kin
 ARM_JOINTS = kin.ARM_JOINTS + ("gripper",)
 
 
-def load(strip_meshes: bool = True) -> mujoco.MjModel:
+def _urdf_xml(strip_meshes: bool = True) -> str:
     root = ET.parse(kin.URDF_PATH).getroot()
     if strip_meshes:
         for link in root.findall("link"):
@@ -28,7 +28,27 @@ def load(strip_meshes: bool = True) -> mujoco.MjModel:
                         link.remove(e)
     ext = ET.SubElement(root, "mujoco")
     ET.SubElement(ext, "compiler", {"fusestatic": "false", "discardvisual": "false", "balanceinertia": "true"})
-    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    return ET.tostring(root, encoding="unicode")
+
+
+def load(strip_meshes: bool = True) -> mujoco.MjModel:
+    return mujoco.MjModel.from_xml_string(_urdf_xml(strip_meshes))
+
+
+def load_actuated(kp: dict, kv: dict, damping: float = 0.0, armature: float = 0.01, strip_meshes: bool = True) -> mujoco.MjModel:
+    """関節ごとの位置アクチュエータ (サーボ) を足したモデル。kp [Nm/rad]、kv [Nm·s/rad] は関節名ごと。ctrl は [rad]。"""
+    spec = mujoco.MjSpec.from_string(_urdf_xml(strip_meshes))
+    spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST   # 軽いリンクの関節で、粘性が、発散しないように
+    for name in kin.ARM_JOINTS:
+        spec.joint(name).armature = armature   # サーボの回転子の慣性
+        spec.joint(name).damping = [damping, 0.0, 0.0]
+        a = spec.add_actuator(name=name, target=name, trntype=mujoco.mjtTrn.mjTRN_JOINT)
+        a.gainprm[0] = kp[name]
+        a.biasprm[:3] = [0.0, -kp[name], -kv[name]]
+        a.biastype = mujoco.mjtBias.mjBIAS_AFFINE
+        a.forcerange = [-3.0, 3.0]
+        a.forcelimited = 1
+    return spec.compile()
 
 
 def set_joints(model: mujoco.MjModel, data: mujoco.MjData, q_deg: dict) -> None:

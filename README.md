@@ -772,6 +772,23 @@ mise run teleop-record -- --leader-port /dev/tty.usbmodemXXXX     # ポートは
 - 衝突を避ける経路を、自動で作るなら、Isaac の cuMotion (cuRobo が裏側) が有利。ただし、実機との照合の事例は、見つからなかった。
 - Colab では、ウィンドウを開く表示 (リアルタイム) はできない。画像を保存して動画にする (H.264)、または更新表示。リアルタイムで見るなら、Mac の MuJoCo ビューア。
 
+### シミュレーションの実装 (MuJoCo。実機なしで動く)
+
+`tissue_pickup/sim/` に、SO-101 の URDF (`assets/so101_new_calib.urdf`) を読み込んだ MuJoCo の腕がある。**実機の代わりに、`Arm` へ渡せる**ので、経路の計画、IK、安全の検査は、実機と同じコードが動く。
+
+```bash
+mise exec -- pixi run python scripts/sim_check_fk.py          # 段階 A: MuJoCo の手先位置が kinematics.py と一致するか
+mise exec -- pixi run python scripts/sim_replay.py -n 6        # 段階 B: 実機の指令 (actions.jsonl) を流し、実機の測定値 (state.jsonl) と比べる
+mise exec -- pixi run python scripts/sim_replay.py -n 6 --tune # サーボの値 (kp, kv, 遅れ) を探す
+SO101_SIM=1 mise run pick-beans -- ...                          # 実機の代わりにシミュレーターの腕を使う (まだ、手首カメラの画像がないので、腕だけのスクリプト向け)
+```
+
+- 段階 A: ランダムな関節角 2000 個で、手先の位置・向きが、`kinematics.py` と一致 (差 0.0000)。同じ URDF を読むので、読み込みと関節の規約の確認。
+- 段階 B (腕): 遠隔操作の記録 6 本で、シミュレーターの関節角と実機の測定値の差は、RMS 約 1.3 度 (kp 16、kv 0.4、遅れ 0.18 秒)。肩と肘は、重力でたわむ分 (約 2 度) も合う。軽い関節 (手首の回転) は、サーボの回転子の慣性 (armature 0.01) がないと、発散する。
+- 実機の記録から測った値: 指令から測定までの遅れは、腕が約 0.16〜0.20 秒。グリッパーは、遅れ 0.10 秒 + 1 次遅れ 0.10 秒 (スクリプトの記録 27 本で RMS 0.54)。
+- **まだないもの**: 手首カメラの画像、床・皿・腕どうしの衝突、豆を挟む接触、メッシュ (STL)。グリッパーは、空で閉じると `gripper_empty_closed` で止まる (豆は挟めない)。
+- `SO101_SIM=1` は、`connection.connect` が、`SimRobot` を返す。バッテリーの監視は、シミュレーターでは無効。待つ (sleep) と、その分だけ物理が進み、実時間はかからない。
+
 ### 当面の方針
 
 1. Mac で MuJoCo に、SO-101 と皿と豆を作り、手首カメラの画像が実機に近く出るかを確かめる (最初の関門)。

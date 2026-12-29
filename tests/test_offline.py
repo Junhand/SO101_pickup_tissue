@@ -122,9 +122,30 @@ def test_wrist_grasp() -> None:
     print("✅ 手首カメラだけの掴み (擬似画像): 合わせて、下ろして、閉じて、持ち上げる")
 
 
+def test_sim_robot() -> None:
+    """MuJoCo の腕 (SimRobot) を、Arm へ渡して、実機と同じ手順で動かせる。"""
+    from tissue_pickup.sim.robot import SimRobot
+
+    cfg = arm_control.ArmConfig()
+    cfg.stop_file = str(Path(tempfile.mkdtemp()) / "STOP")
+    robot = SimRobot(cfg=cfg)
+    arm = arm_control.Arm(robot, cfg)
+    assert arm.battery_v() is None
+    with arm.travel():
+        arm.move_tip(0.20, 0.06, 0.05, 90.0, 0.0)
+    tip = kin.pose_of(arm.measured())
+    assert abs(tip["x"] - 0.20) < 0.01 and abs(tip["y"] - 0.06) < 0.01 and abs(tip["z"] - 0.05) < 0.01, tip   # travel() は仕上げの許容が緩い
+    assert arm.set_gripper(cfg.gripper_open)["holding"] is None
+    closed = arm.set_gripper(0.0)
+    assert closed["holding"] is False and closed["measured"] <= cfg.gripper_empty_closed + 0.5, closed   # 空で閉じる
+    assert robot.sim_clock() > 1.0
+    print("✅ シミュレーターの腕: Arm の move_tip と set_gripper が、実機と同じコードで動く")
+
+
 def main() -> None:
     test_new_sensors()
     test_wrist_grasp()
+    test_sim_robot()
     tmp = Path(tempfile.mkdtemp())
     cfg = arm_control.ArmConfig()
     cfg.battery_check = False
