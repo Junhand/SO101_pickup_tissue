@@ -76,6 +76,28 @@ def grasp_target(ep: dict) -> tuple[float, float] | None:
     return float(p["x"]), float(p["y"])
 
 
+def audit_episode(e: dict, w: tuple, front: bool) -> list[str]:
+    """学習に入れてよいかの確認 (tissue_pickup/picking/audit.py)。外れた理由の一覧 (空なら、合格)。"""
+    from tissue_pickup.picking.audit import audit_hold
+    from tissue_pickup.robot import arm as arm_control
+    from tissue_pickup.robot import kinematics as kin
+    cfg = arm_control.ArmConfig.load()
+    z = np.array([kin.pose_of(dict(zip(kin.ARM_JOINTS, q[:5])))["z"] for q in e["state"]])
+    a = audit_hold(cfg, e["t_state"], e["state"][:, 5], z)
+    reasons = list(a["reasons"])
+    if e["meta"].get("sim") and not e["meta"].get("goal_xy"):
+        reasons.append("シミュレーター: 掴んだ豆の記録がない")
+    # 画像の欠け: 切り出す区間の画像が、全部ある (欠けると、時間が飛ぶ)
+    d = e["dir"]
+    cams = [("gemini", e["wrist"])] + ([("d435", e["front"])] if front else [])
+    for name, (tt, ss) in cams:
+        i0, i1 = int(np.searchsorted(tt, w[0])), int(np.searchsorted(tt, w[1]))
+        miss = sum(1 for k in range(i0, min(i1 + 1, len(ss))) if not (d / name / f"{ss[k]:07d}.jpg").exists())
+        if miss or i1 - i0 < 10:
+            reasons.append(f"{name} の画像が欠けている ({miss} 枚) / 少ない")
+    return reasons
+
+
 PRE_ROLL_S = 0.3        # 動き出しの前に残す時間
 POST_ROLL_S = 0.3       # 掴んだ判定の後に残す時間
 NEAR_XY, NEAR_Z = 0.03, 0.05      # 「豆の上にきた」: 手先が、目標の豆の水平 3cm 以内で、高さ 5cm 以下
@@ -169,6 +191,7 @@ def main() -> None:
     ap.add_argument("--goal", action="store_true", help="目標の豆の位置 (掴んだ豆 − いまの手先、x と y [m]) を、observation.environment_state として足す。ACT は、これも入力に使う")
     ap.add_argument("--mark", action="store_true", help="手首カメラの画像に、目標の豆の印 (青い点) を描く (--goal を含む)。画像から、どの豆かが分かる")
     ap.add_argument("--segment", choices=["all", "grasp"], default="all", help="grasp: 掴む部分だけ (豆の上にきてから、掴めたと判定されるまで) に切り出す。--mark か --goal が要る。掴んだ後 (運ぶ、置く) は、ルールで行うため、学習しない")
+    ap.add_argument("--no-audit", action="store_true", help="--segment grasp の、掴めたかの確認 (掴んだ判定、途中で落としていないか、掴んでいた時間、画像の欠け) を、しない。既定は、確認して、外れたエピソードを入れない")
     ap.add_argument("--no-front", action="store_true", help="前面カメラを使わない (手首カメラだけ)。シミュレーターの記録 (output/sim_episodes) は、手首カメラだけ")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--overwrite", action="store_true")
@@ -185,6 +208,7 @@ def main() -> None:
             raise SystemExit(f"❌ {out} があります。--overwrite で作り直します")
         shutil.rmtree(out)
     eps = []
+    excluded: list[dict] = []
     for d in sorted(Path(args.root).iterdir()):
         if not d.is_dir() or d.name.startswith("test_") or d.name.split("_", 1)[-1] < args.since:
             continue
@@ -213,7 +237,14 @@ def main() -> None:
             w = grasp_window(e)
             if w is None:
                 print(f"  切り出せません: {d.name} (手先が、目標の豆の上へ来ていない)")
+                excluded.append({"episode": d.name, "reasons": ["切り出せない (手先が、目標の豆の上へ来ていない)"]})
                 continue
+            if not args.no_audit:
+                bad = audit_episode(e, w, not args.no_front)
+                if bad:
+                    print(f"  ❌ 除外: {d.name} → " + " / ".join(bad))
+                    excluded.append({"episode": d.name, "reasons": bad})
+                    continue
             e["window"] = w
             print(f"  掴む部分: {d.name} {w[1] - w[0]:.1f} 秒 (記録 {e['t_state'][-1] - e['t_state'][0]:.0f} 秒のうち)")
         eps.append(e)
@@ -243,6 +274,9 @@ def main() -> None:
     ds.finalize()
     (out / "meta").mkdir(exist_ok=True)
     (out / "meta" / "source_episodes.json").write_text(json.dumps(src, ensure_ascii=False, indent=1))
+    if args.segment == "grasp":
+        (out / "meta" / "audit.json").write_text(json.dumps({"included": len(eps), "excluded": excluded, "audit": not args.no_audit}, ensure_ascii=False, indent=1))
+        print(f"確認: 入れた {len(eps)} 件 / 除外 {len(excluded)} 件 (理由は {out / 'meta' / 'audit.json'})")
     print(f"\n完了: {len(eps)} エピソード / {total} コマ ({args.fps}fps) → {out}")
 
 
