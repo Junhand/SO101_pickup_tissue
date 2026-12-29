@@ -35,7 +35,7 @@ class SimRobot:
         q0 = {j: float(cfg.rest[j]) for j in kin.ARM_JOINTS}
         sim.set_joints(self.model, self.data, q0)
         self.t = 0.0
-        self.gripper = float(cfg.gripper_open)
+        self.gripper = float(cfg.gripper_empty_closed)   # 静止姿勢では、爪は閉じている (実機: 約 3.6)
         self._cmds: list[tuple[float, np.ndarray, float]] = [(-1e9, np.radians([q0[j] for j in kin.ARM_JOINTS]), self.gripper)]
         self.data.ctrl[:] = self._cmds[0][1]
 
