@@ -69,6 +69,10 @@ class SimRobot:
         self.top = config.FLOOR_Z + wg.SURFACE_H
         self._marker = WristMarker()
         self._renderer = None
+        self._opt_wrist, self._opt_front = mujoco.MjvOption(), mujoco.MjvOption()
+        self._opt_wrist.geomgroup[scene.TINE_GROUP] = 0          # 手首カメラには、ピンセットを描かない (実機の手と爪の画像を貼る)
+        self._opt_front.geomgroup[scene.TINE_GROUP] = 1
+        self._across_hand = self._marker.R0.T @ np.array([0.0, -1.0, 0.0])   # 爪の間の方向 (手先の座標)
         self.epoch = time.time()               # 記録の時刻の基準 (実時間の起点 + シミュレーターの時間)
         self.rec: dict | None = None
         self.last_grasp_xy: tuple[float, float] | None = None
@@ -172,13 +176,14 @@ class SimRobot:
 
     # ------------------------------------------------------------ 学習用の記録 (tissue_pickup/recording.py が呼ぶ)
     def start_recording(self, fps: float = 30.0) -> None:
-        self.rec = {"fps": fps, "next": self.t, "frames": [], "states": [], "t": []}
+        self.rec = {"fps": fps, "next": self.t, "frames": [], "front": [], "states": [], "t": []}
         self.last_grasp_xy = None
 
     def _capture(self) -> None:
         r = self.rec
         ok, jpg = cv2.imencode(".jpg", self.render_wrist(), [cv2.IMWRITE_JPEG_QUALITY, 92])
         r["frames"].append(jpg.tobytes())
+        r["front"].append(cv2.imencode(".jpg", self.render_front(), [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes())
         r["states"].append(self.get_observation())
         r["t"].append(self.sim_time())
         r["next"] += 1.0 / r["fps"]
@@ -190,11 +195,27 @@ class SimRobot:
     def tip(self) -> dict:
         return kin.pose_of({j: float(np.degrees(self.data.qpos[a])) for j, a in zip(kin.ARM_JOINTS, self.adr)})
 
+    def _set_tines(self) -> None:
+        """ピンセットの動く側の脚を、グリッパーの開きに合わせて、固定側から離す (見た目だけ)。"""
+        g = self.gripper
+        gap = float(np.interp(g, [self.cfg.gripper_empty_closed, HOLD_GRIPPER, 12.0, 51.0], [0.0, 0.0076, 0.0095, 0.013]))
+        c = self.model.geom("tine_move")
+        c.pos[:] = self._across_hand * gap + np.array([0.0, 0.0, -scene.TINE_LEN / 2])
+
+    def render_front(self) -> np.ndarray:
+        """前面カメラ (D435) の画像 (BGR, 480x640)。"""
+        if self._renderer is None:
+            self._renderer = mujoco.Renderer(self.model, scene.IMG_H, scene.IMG_W)
+        self._set_tines()
+        mujoco.mj_forward(self.model, self.data)
+        self._renderer.update_scene(self.data, camera="front", scene_option=self._opt_front)
+        return cv2.cvtColor(self._renderer.render(), cv2.COLOR_RGB2BGR)
+
     def render_wrist(self) -> np.ndarray:
         """手首カメラの画像 (BGR, 480x640)。手と爪は、実機の画像から貼る (assets/sim_hand.png)。"""
         if self._renderer is None:
             self._renderer = mujoco.Renderer(self.model, scene.IMG_H, scene.IMG_W)
-        self._renderer.update_scene(self.data, camera="wrist")
+        self._renderer.update_scene(self.data, camera="wrist", scene_option=self._opt_wrist)
         img = cv2.cvtColor(self._renderer.render(), cv2.COLOR_RGB2BGR)
         if self._hand is not None:
             img[self._hand[1]] = self._hand[0][self._hand[1]]

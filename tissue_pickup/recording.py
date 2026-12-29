@@ -109,17 +109,21 @@ class Episode:
         return d
 
     def _finish_sim(self, success: bool, meta: dict) -> Path:
-        """シミュレーターの記録を、実機と同じ形式で書く (手首カメラだけ。前面カメラは、シミュレーターにない)。"""
+        """シミュレーターの記録を、実機と同じ形式で書く (手首カメラと前面カメラ。前面カメラの位置は、設計値)。"""
         rec = self.arm.robot.stop_recording()
         d = self.root / self.name
         (d / "gemini").mkdir(parents=True, exist_ok=True)
         for i, jpg in enumerate(rec["frames"]):
             (d / "gemini" / f"{i:07d}.jpg").write_bytes(jpg)
-        with (d / "gemini" / "index.csv").open("w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["seq", "time"])
-            for i, t in enumerate(rec["t"]):
-                w.writerow([i, f"{t:.4f}"])
+        (d / "d435").mkdir(exist_ok=True)
+        for i, jpg in enumerate(rec["front"]):
+            (d / "d435" / f"{i:07d}.jpg").write_bytes(jpg)
+        for cam in ("gemini", "d435"):
+            with (d / cam / "index.csv").open("w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["seq", "time"])
+                for i, t in enumerate(rec["t"]):
+                    w.writerow([i, f"{t:.4f}"])
         with (d / "state.jsonl").open("w") as f:
             for t, o in zip(rec["t"], rec["states"]):
                 f.write(json.dumps({"t": t, "pos": {k[4:-4]: round(v, 3) for k, v in o.items()}, "load": {}, "current": {}}) + "\n")
