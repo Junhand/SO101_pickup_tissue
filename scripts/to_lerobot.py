@@ -70,21 +70,60 @@ def grasp_target(ep: dict) -> tuple[float, float] | None:
     if len(below) == 0:
         return None
     t = ep["t_act"][opened[0] + below[0]]
+    ep["close_t"] = float(t)
     q = interp(np.array([t]), ep["t_state"], ep["state"])[0]
     p = kin.pose_of(dict(zip(kin.ARM_JOINTS, q[:5])))
     return float(p["x"]), float(p["y"])
+
+
+PRE_ROLL_S = 0.3        # 動き出しの前に残す時間
+POST_ROLL_S = 0.3       # 掴んだ判定の後に残す時間
+NEAR_XY, NEAR_Z = 0.03, 0.05      # 「豆の上にきた」: 手先が、目標の豆の水平 3cm 以内で、高さ 5cm 以下
+
+
+def grasp_window(ep: dict) -> tuple[float, float] | None:
+    """掴む部分 (豆の上にきてから、掴めたと判定されるまで) の、開始と終了の時刻。目標の豆 (ep["target"]) が要る。
+    開始: 手先が、豆の上 (水平 3cm 以内、高さ 5cm 以下) に来た後の、最初の動き出し。終了: 掴んだ判定 (グリッパーの隙間 + 手先の上昇)。
+    掴んだ判定が出ない記録 (人のデモの、隙間が小さいもの) は、グリッパーを閉じた瞬間の 1.5 秒後。"""
+    from tissue_pickup.picking.grasp_detect import find_grasp_index
+    from tissue_pickup.robot import arm as arm_control
+    from tissue_pickup.robot import kinematics as kin
+    cfg = arm_control.ArmConfig.load()
+    t, S = ep["t_state"], ep["state"]
+    tip = np.array([[p["x"], p["y"], p["z"]] for p in (kin.pose_of(dict(zip(kin.ARM_JOINTS, q[:5]))) for q in S)])
+    tx, ty = ep["target"]
+    near = np.nonzero((np.hypot(tip[:, 0] - tx, tip[:, 1] - ty) <= NEAR_XY) & (tip[:, 2] <= NEAR_Z))[0]
+    if len(near) == 0:
+        return None
+    i0 = int(near[0])
+    # 動き出し: 指令が、そのときの値から、1.5 度以上、動いた最初の時刻
+    ta, A = ep["t_act"], ep["act"]
+    a0 = interp(np.array([t[i0]]), ta, A)[0]
+    moved = np.nonzero(np.max(np.abs(A[ta >= t[i0]] - a0)[:, :5], axis=1) > 1.5)[0]
+    t_start = (ta[ta >= t[i0]][moved[0]] if len(moved) else t[i0]) - PRE_ROLL_S
+    j = find_grasp_index(cfg, t[i0:], S[i0:, 5], tip[i0:, 2])
+    if j is not None:
+        t_end = t[i0 + j] + POST_ROLL_S
+    else:
+        c = ep.get("close_t")
+        if c is None:
+            return None
+        t_end = c + 1.5
+    return (float(t_start), float(t_end)) if t_end > t_start + 1.0 else None
 
 
 def interp(t: np.ndarray, tt: np.ndarray, v: np.ndarray) -> np.ndarray:
     return np.stack([np.interp(t, tt, v[:, i]) for i in range(v.shape[1])], axis=1)
 
 
-def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False, front: bool = True):
+def frames_of(ep: dict, fps: int, goal: bool = False, mark: bool = False, front: bool = True, window: tuple | None = None):
     """各コマ (時刻、画像 2 枚、状態、指令、電流、負荷)。範囲は、全データが揃う区間。"""
     ft = [ep["front"][0]] if front else []
     t0 = max(ep["wrist"][0][0], *(x[0] for x in ft), ep["t_state"][0], ep["t_act"][0])
     t1 = min(ep["wrist"][0][-1], *(x[-1] for x in ft), ep["t_state"][-1], ep["t_act"][-1])
-    n = int((t1 - t0) * fps)
+    if window is not None:                         # 掴む部分だけ (grasp_window)
+        t0, t1 = max(t0, window[0]), min(t1, window[1])
+    n = max(int((t1 - t0) * fps), 0)
     t = t0 + np.arange(n) / fps
     iw = np.clip(np.searchsorted(ep["wrist"][0], t, side="right") - 1, 0, None)
     jf = np.clip(np.searchsorted(ep["front"][0], t, side="right") - 1, 0, None) if front else None
@@ -129,11 +168,14 @@ def main() -> None:
     ap.add_argument("--since", default="", help="この名前 (日時) 以降のエピソードだけ (例 20261226_085000)。ロボットの記録は、露出の固定後が揃っている")
     ap.add_argument("--goal", action="store_true", help="目標の豆の位置 (掴んだ豆 − いまの手先、x と y [m]) を、observation.environment_state として足す。ACT は、これも入力に使う")
     ap.add_argument("--mark", action="store_true", help="手首カメラの画像に、目標の豆の印 (青い点) を描く (--goal を含む)。画像から、どの豆かが分かる")
+    ap.add_argument("--segment", choices=["all", "grasp"], default="all", help="grasp: 掴む部分だけ (豆の上にきてから、掴めたと判定されるまで) に切り出す。--mark か --goal が要る。掴んだ後 (運ぶ、置く) は、ルールで行うため、学習しない")
     ap.add_argument("--no-front", action="store_true", help="前面カメラを使わない (手首カメラだけ)。シミュレーターの記録 (output/sim_episodes) は、手首カメラだけ")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()
     args.goal = args.goal or args.mark
+    if args.segment == "grasp" and not args.goal:
+        ap.error("--segment grasp は、目標の豆の位置が要ります (--mark か --goal)")
 
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
@@ -166,6 +208,14 @@ def main() -> None:
                 e["target"] = (tgt[0] + BEAN_FROM_TIP[0], tgt[1] + BEAN_FROM_TIP[1])     # 豆 = 閉じた瞬間の手先
             bx = e["meta"].get("bean_xy")
             print(f"  目標 {d.name}: x={e['target'][0]:.3f} y={e['target'][1]:.3f}" + (f" (台本が選んだ豆 {bx[0]:.3f},{bx[1]:.3f} との差 {1000 * np.hypot(e['target'][0] - bx[0], e['target'][1] - bx[1]):.0f}mm)" if bx else ""))
+        if args.segment == "grasp":
+            grasp_target(e)                              # 閉じた時刻 (close_t) を求める
+            w = grasp_window(e)
+            if w is None:
+                print(f"  切り出せません: {d.name} (手先が、目標の豆の上へ来ていない)")
+                continue
+            e["window"] = w
+            print(f"  掴む部分: {d.name} {w[1] - w[0]:.1f} 秒 (記録 {e['t_state'][-1] - e['t_state'][0]:.0f} 秒のうち)")
         eps.append(e)
     if args.limit:
         eps = eps[:args.limit]
@@ -182,7 +232,7 @@ def main() -> None:
     src, total = [], 0
     for i, e in enumerate(eps):
         n = 0
-        for fr in frames_of(e, args.fps, args.goal, args.mark, not args.no_front):
+        for fr in frames_of(e, args.fps, args.goal, args.mark, not args.no_front, e.get("window")):
             ds.add_frame(fr)
             n += 1
         ds.save_episode()

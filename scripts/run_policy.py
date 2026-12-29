@@ -27,6 +27,8 @@ from tissue_pickup import config, recording, sensors
 from tissue_pickup.robot import arm as arm_control
 from tissue_pickup.robot import connection
 from tissue_pickup.robot import kinematics as kin
+from tissue_pickup.picking import place
+from tissue_pickup.picking.grasp_detect import GraspDetector
 
 JOINTS = [*kin.ARM_JOINTS, "gripper"]
 HZ = 30.0
@@ -97,6 +99,13 @@ def clamp_step(cmd: np.ndarray, prev: np.ndarray, max_arm: float, max_grip: floa
     return prev + np.clip(cmd - prev, -lim, lim)
 
 
+TRIED: list[tuple[float, float]] = []      # 試した豆の位置 (--grasp-only。掴めなかった豆を、続けて選ばない)
+
+
+class NoBean(Exception):
+    pass
+
+
 def go_near_bean(arm, z: float = 0.028, free_min: float = 0.0, lat_min: float = 0.0) -> None:
     """手首カメラで、手先に一番近い豆 (孤立は問わない) を探し、その真上へ手先を動かす。"""
     import math
@@ -109,12 +118,14 @@ def go_near_bean(arm, z: float = 0.028, free_min: float = 0.0, lat_min: float = 
         arm.move_tip(0.20, 0.06, 0.05, wg.PITCH, 0.0)
     q = arm.measured()
     cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], free_min, lat_min)
+    cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in TRIED)]
     if not cands:
-        raise SystemExit("大豆が見つかりません")
+        raise NoBean("大豆が見つかりません")
     _, b, x, y = cands[0]
     print(f"▶ 豆の真上へ動かします: x={x:.3f} y={y:.3f} (画素 {b.x:.0f},{b.y:.0f})")
     x, y = x + GOAL_OFFSET[0], y + GOAL_OFFSET[1]        # 検出のずれを直して、豆の位置にする
     GOAL["xy"] = (x, y)
+    TRIED.append((x, y))
     with arm.travel():
         arm.move_tip(x, y, 0.041, wg.PITCH, 0.0)      # まず、いつもの接近の高さ
         arm.move_tip(x, y, z, wg.PITCH, 0.0)
@@ -136,6 +147,7 @@ def run_episode(arm, policy, pre, post, pool, args, ep) -> tuple[bool | None, st
     exec_steps = args.exec_steps or policy.config.n_action_steps
     prev = np.array([arm.measured()[j] for j in JOINTS])
     t_start, step, stuck = time.perf_counter(), 0, 0
+    detector = GraspDetector(arm.cfg) if args.grasp_only else None
     while True:
         if time.perf_counter() - t_start > args.duration:
             return False, "timeout"
@@ -150,6 +162,8 @@ def run_episode(arm, policy, pre, post, pool, args, ep) -> tuple[bool | None, st
             actions = post(chunk).squeeze(0).cpu().numpy()          # (チャンク, 6) 度
         t2 = time.perf_counter()
         meas = batch["observation.state"].numpy()
+        if detector is not None and detector.update(time.perf_counter() - t_start, float(meas[5]), kin.pose_of(dict(zip(JOINTS[:5], map(float, meas[:5]))))["z"]):
+            return True, "grasp"
         print(f"[{time.perf_counter() - t_start:5.1f}s] 観測 {1000 * (t1 - t0):3.0f}ms / 推論 {1000 * (t2 - t1):3.0f}ms / 先頭の指令 − 実測 [度]: "
               + " ".join(f"{d:+5.1f}" for d in actions[0] - meas), flush=True)
         if args.dry_run:
@@ -173,6 +187,10 @@ def run_episode(arm, policy, pre, post, pool, args, ep) -> tuple[bool | None, st
                 arm.plan, arm.grip_cmd, prev = cmd[:5].copy(), float(cmd[5]), cmd
             time.sleep(max(1.0 / HZ - (time.perf_counter() - tick), 0.0))
             step += 1
+            if detector is not None and step % 3 == 0:                  # 約 10Hz で、掴んだかを見る
+                qm = arm.measured()
+                if detector.update(time.perf_counter() - t_start, qm["gripper"], kin.pose_of(qm)["z"]):
+                    return True, "grasp"
 
 
 def main() -> None:
@@ -192,6 +210,7 @@ def main() -> None:
     ap.add_argument("--near-z", type=float, default=0.028, help="--near-bean で、手先を置く高さ [m] (床からの z。既定 2.8cm。低いほど、豆に近い)")
     ap.add_argument("--goal-xy", nargs=2, type=float, metavar=("X", "Y"), help="目標の豆の位置を、直接指定する (土台座標 [m]、閉じる瞬間の手先の位置)。目標つきのモデルだけ")
     ap.add_argument("--no-mark", action="store_true", help="目標つきのモデルでも、手首の画像に印を描かない (印なしのデータ _goal で学習したモデル用)")
+    ap.add_argument("--grasp-only", action="store_true", help="学習した方策は、掴む部分だけ。豆の上へ動かす (--near-bean) のも、掴んだ後に別の皿へ運んで置くのも、ルールで行う。掴んだ判定 (グリッパーの隙間 + 手先の上昇) か、--duration で、方策を止める。続けて、次の豆へ (s の入力は、最初の 1 回だけ)")
     ap.add_argument("--start-only", action="store_true", help="開始姿勢へ動かすだけで終了する (姿勢の確認用。--allow-motion が必要)")
     ap.add_argument("--dry-run", action="store_true", help="予測だけを表示して、腕は動かさない")
     ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (--dry-run でないときに必須)")
@@ -200,6 +219,10 @@ def main() -> None:
     args = ap.parse_args()
     if not args.dry_run and not args.allow_motion:
         ap.error("腕を動かすには --allow-motion を付けてください (予測だけなら --dry-run)")
+    if args.grasp_only and not args.near_bean:
+        ap.error("--grasp-only は、--near-bean と一緒に使います (豆の上へは、ルールで動かす)")
+    if args.grasp_only and "--duration" not in sys.argv:
+        args.duration = 20.0               # 掴む部分だけなので、短く
 
     device = pick_device(args.device)
     print(f"モデルを読み込みます: {args.model} (device={device})")
@@ -232,15 +255,22 @@ def main() -> None:
         while True:
             q = arm.measured()
             print(f"\n腕の姿勢 (度): " + " ".join(f"{j} {q[j]:.0f}" for j in JOINTS) + f" / 電圧 {arm.battery_v()}V")
-            print("学習のデモは、作業姿勢から始めました (--start workspace なら、s で、そこへ動かします。--dry-run は動かさない)。準備ができたら s + Enter (q + Enter で終了): ", end="", flush=True)
-            k = ""
-            while k not in ("s", "q"):
-                k = (read_key() or "")
-                time.sleep(0.05)
+            if args.grasp_only and n_ok + n_ng > 0:
+                k = (read_key() or "s")           # 続けて、次の豆へ (q で止める)
+            else:
+                print("学習のデモは、作業姿勢から始めました (--start workspace なら、s で、そこへ動かします。--dry-run は動かさない)。準備ができたら s + Enter (q + Enter で終了): ", end="", flush=True)
+                k = ""
+                while k not in ("s", "q"):
+                    k = (read_key() or "")
+                    time.sleep(0.05)
             if k == "q":
                 break
             if args.near_bean and not args.dry_run:
-                go_near_bean(arm, args.near_z, args.free_min, args.lat_min)
+                try:
+                    go_near_bean(arm, args.near_z, args.free_min, args.lat_min)
+                except NoBean as e:
+                    print(f"■ {e}。終了します")
+                    break
             elif args.start == "workspace" and not args.dry_run:
                 go_to_start(arm)
             policy.reset()
@@ -263,6 +293,15 @@ def main() -> None:
             print(f"{'✅ 成功' if ok else '❌ 失敗'} {why}")
             if ep.name:
                 ep.finish(ok, reason=None if ok else why)
+            if args.grasp_only and not args.dry_run:
+                if ok and why == "grasp":                       # 掴めた: ここから先は、ルール
+                    print("▶ 掴めました。ルールで、右の皿へ運んで放します", flush=True)
+                    place.carry_and_release(arm, n_ok)
+                else:                                           # 掴めなかった: 爪を開いて、持ち上げて、次の豆へ
+                    arm.set_gripper(arm.cfg.gripper_open)
+                    p = kin.pose_of(arm.measured())
+                    with arm.travel():
+                        arm.move_tip(p["x"], p["y"], max(p["z"], 0.045), 90.0, p["roll"])
             n_ok, n_ng = n_ok + ok, n_ng + (not ok)
             print(f"ここまで: 成功 {n_ok} / 失敗 {n_ng}")
     finally:
