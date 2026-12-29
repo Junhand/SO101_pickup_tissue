@@ -25,6 +25,7 @@ from tissue_pickup.vision import beans
 
 FREE_MIN = 1.2          # 周りの豆までの距離 (直径の何倍) の下限。これ未満は、豆が接している
 LAT_MIN = 1.7           # 左右の豆までの距離 (直径の何倍) の下限。爪 (開き約 13mm) が豆の両脇に入る余裕。前後の豆は、爪が横を滑るので構わない
+SEARCH_EXTRA = [(0.27, 0.06, 0.05), (0.20, 0.13, 0.05), (0.27, -0.01, 0.05)]   # 手前の探す姿勢で候補がなければ、順に試す (奥、手前・左、奥・右)。4 か所で、左の皿の底の約 9 割が、カメラに写る
 APPROACH_Z = 0.041      # 掴み始めの手先の高さ (豆の中心の約 7cm 上)
 
 
@@ -51,6 +52,7 @@ def main() -> None:
     ap.add_argument("--allow-motion", action="store_true")
     ap.add_argument("-n", type=int, default=3, help="試す回数")
     ap.add_argument("--search", nargs=3, type=float, default=(0.20, 0.06, 0.05), metavar=("X", "Y", "Z"))
+    ap.add_argument("--search-near-only", action="store_true", help="探す姿勢を、--search の 1 か所だけにする (既定は、候補がなければ、奥・横の姿勢も試す)")
     ap.add_argument("--free-min", type=float, default=FREE_MIN, help="周りの豆までの距離 (直径の何倍) の下限。大きいほど、孤立した豆だけを選ぶ。孤立した豆だけなら、約 8 割成功 (3.0)、緩めると、約 3 割 (既定 1.2)")
     ap.add_argument("--lat-min", type=float, default=LAT_MIN, help="左右の豆までの距離 (直径の何倍) の下限")
     ap.add_argument("--choose", choices=["nearest", "random"], default="nearest", help="掴む豆の選び方。nearest: 手先に一番近い (既定)。random: 見える候補から、ランダムに (データの多様性のため)")
@@ -78,13 +80,20 @@ def main() -> None:
             print(f"\n=== {n}/{args.n} 粒目 ===")
             with rec.phase("search"):
                 arm.set_gripper(arm.cfg.gripper_open)
-                sx, sy, sz = args.search
-                with arm.travel():
-                    arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
-                q = arm.measured()
-                tip = kin.pose_of(q)
-                cands = candidates(g, tip, q["shoulder_pan"], args.free_min, args.lat_min)
-                cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
+                poses = [tuple(args.search)] + ([] if args.search_near_only else SEARCH_EXTRA)
+                cands = []
+                for sx, sy, sz in poses:
+                    try:
+                        with arm.travel():
+                            arm.move_tip(sx, sy, sz, wg.PITCH, 0.0)
+                    except (arm_control.ArmError, kin.IKError):
+                        continue                                  # 届かない姿勢は、飛ばす
+                    q = arm.measured()
+                    tip = kin.pose_of(q)
+                    cands = candidates(g, tip, q["shoulder_pan"], args.free_min, args.lat_min)
+                    cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in tried)]
+                    if cands:
+                        break
             if not cands:
                 print("孤立した大豆が見つかりません。終了します")
                 rec.fail("no_candidate")
