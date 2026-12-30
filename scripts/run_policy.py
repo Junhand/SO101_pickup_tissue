@@ -144,12 +144,32 @@ def go_to_start(arm: arm_control.Arm) -> None:
     print("  到達: " + " ".join(f"{j} {q[j]:.0f}" for j in JOINTS), flush=True)
 
 
+def rule_close(arm, args) -> tuple[bool, str]:
+    """ルールで、閉じて、持ち上げる (台本と同じ閉じ方: 接触で止まる、閉じる速さも同じ)。挟めたかを、グリッパーの隙間で判定する。"""
+    from tissue_pickup.picking import wrist_grasp as wg
+    from tissue_pickup.picking.grasp_detect import is_hold
+    if args.close_refine:
+        g = wg.WristGrasp(arm, log=print)
+        if not g.refine_at_level(wg.bean_center_z() + wg.CLOSE_ABOVE):
+            return False, "refine_failed"
+    p = kin.pose_of(arm.measured())
+    grip = arm.set_gripper(arm.cfg.gripper_closed)
+    print(f"  閉じました: 実測 {grip['measured']} (空 {arm.cfg.gripper_empty_closed}) 挟んでいる={grip['holding']}", flush=True)
+    with arm.travel(settle_tol=2.5, settle_s=1.0):
+        arm.move_tip(p["x"], p["y"], p["z"] + 0.02, wg.PITCH, p["roll"])
+    gv = arm.measured()["gripper"]
+    ok = is_hold(arm.cfg, gv)
+    print(f"  持ち上げました: グリッパー {gv:.1f} 挟んでいる={ok}", flush=True)
+    return (True, "grasp") if ok else (False, "empty_after_lift")
+
+
 def run_episode(arm, policy, pre, post, pool, args, ep) -> tuple[bool | None, str]:
     """1 回の試行。戻り値 (成功か (None=記録しない)、理由)。"""
     exec_steps = args.exec_steps or policy.config.n_action_steps
     prev = np.array([arm.measured()[j] for j in JOINTS])
     t_start, step, stuck = time.perf_counter(), 0, 0
     detector = GraspDetector(arm.cfg) if args.grasp_only else None
+    near_close = 0
     while True:
         if time.perf_counter() - t_start > args.duration:
             return False, "timeout"
@@ -166,6 +186,15 @@ def run_episode(arm, policy, pre, post, pool, args, ep) -> tuple[bool | None, st
         meas = batch["observation.state"].numpy()
         if detector is not None and detector.update(time.perf_counter() - t_start, float(meas[5]), kin.pose_of(dict(zip(JOINTS[:5], map(float, meas[:5]))))["z"]):
             return True, "grasp"
+        if args.rule_close and not args.dry_run and GOAL["xy"] is not None:
+            from tissue_pickup.picking import wrist_grasp as wg
+            tp = kin.pose_of(dict(zip(JOINTS[:5], map(float, meas[:5]))))
+            err = 1000 * float(np.hypot(tp["x"] - GOAL["xy"][0], tp["y"] - GOAL["xy"][1]))
+            low = tp["z"] <= wg.bean_center_z() + wg.CLOSE_ABOVE + 0.004
+            near_close = near_close + 1 if (low and err <= args.close_tol_mm) else 0
+            if near_close >= (args.close_confirm or (1 if args.close_refine else 2)):      # 既定: 微調整ありなら 1 回 (最後は画像で合わせる)、なしなら 2 回
+                print(f"▶ 目標の真上 (ずれ {err:.1f}mm、高さ {1000 * tp['z']:.0f}mm) に着きました。ルールで閉じます", flush=True)
+                return rule_close(arm, args)
         print(f"[{time.perf_counter() - t_start:5.1f}s] 観測 {1000 * (t1 - t0):3.0f}ms / 推論 {1000 * (t2 - t1):3.0f}ms / 先頭の指令 − 実測 [度]: "
               + " ".join(f"{d:+5.1f}" for d in actions[0] - meas), flush=True)
         if args.dry_run:
@@ -213,6 +242,10 @@ def main() -> None:
     ap.add_argument("--goal-xy", nargs=2, type=float, metavar=("X", "Y"), help="目標の豆の位置を、直接指定する (土台座標 [m]、閉じる瞬間の手先の位置)。目標つきのモデルだけ")
     ap.add_argument("--no-mark", action="store_true", help="目標つきのモデルでも、手首の画像に印を描かない (印なしのデータ _goal で学習したモデル用)")
     ap.add_argument("--grasp-only", action="store_true", help="学習した方策は、掴む部分だけ。豆の上へ動かす (--near-bean) のも、掴んだ後に別の皿へ運んで置くのも、ルールで行う。掴んだ判定 (グリッパーの隙間 + 手先の上昇) か、--duration で、方策を止める。続けて、次の豆へ (s の入力は、最初の 1 回だけ)")
+    ap.add_argument("--rule-close", action="store_true", help="閉じるのだけ、ルールにする。方策が、目標の真上で、掴む高さまで下りて (水平のずれが --close-tol-mm 以内) 2 回続けて確認できたら、方策を止めて、ルールで、閉じて、持ち上げる (--grasp-only と一緒に)")
+    ap.add_argument("--close-tol-mm", type=float, default=4.0, help="--rule-close の、水平のずれの許容 [mm] (目標 − 手先)")
+    ap.add_argument("--close-confirm", type=int, default=0, help="--rule-close の、条件を満たす観測が、続けて何回で発動するか (0 = 自動: 微調整あり 1 回 / なし 2 回)")
+    ap.add_argument("--close-refine", action="store_true", help="--rule-close で、閉じる前に、台本と同じ画像の微調整 (豆の高さで、閉じる点を豆に合わせる) をする")
     ap.add_argument("--start-only", action="store_true", help="開始姿勢へ動かすだけで終了する (姿勢の確認用。--allow-motion が必要)")
     ap.add_argument("--dry-run", action="store_true", help="予測だけを表示して、腕は動かさない")
     ap.add_argument("--allow-motion", action="store_true", help="腕を動かす (--dry-run でないときに必須)")
