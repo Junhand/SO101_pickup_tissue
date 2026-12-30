@@ -119,6 +119,8 @@ def go_near_bean(arm, z: float = 0.028, free_min: float = 0.0, lat_min: float = 
     q = arm.measured()
     cands = pick_beans.candidates(g, kin.pose_of(q), q["shoulder_pan"], free_min, lat_min)
     cands = [c for c in cands if all(math.hypot(c[2] - t[0], c[3] - t[1]) > 0.012 for t in TRIED)]
+    lo, hi = arm.cfg.x_range
+    cands = [c for c in cands if lo <= c[2] <= hi and -0.06 <= c[3] <= 0.12]      # 左の皿の外 (右のレースの皿など) と、奥すぎる (台座が傾く) 候補は、選ばない
     if not cands:
         raise NoBean("大豆が見つかりません")
     _, b, x, y = cands[0]
@@ -129,7 +131,7 @@ def go_near_bean(arm, z: float = 0.028, free_min: float = 0.0, lat_min: float = 
     with arm.travel():
         arm.move_tip(x, y, 0.041, wg.PITCH, 0.0)      # まず、いつもの接近の高さ
         arm.move_tip(x, y, z, wg.PITCH, 0.0)
-    arm.set_gripper(START["gripper"])               # デモと同じ開き
+    arm.set_gripper(arm.cfg.gripper_open)           # 台本のデータ (学習) は、全開 (約 51) から掴む。人のデモの開き (12.3) にすると、モデルは「閉じかけ」と見て、すぐ閉じる
 
 
 def go_to_start(arm: arm_control.Arm) -> None:
@@ -275,7 +277,7 @@ def main() -> None:
                 go_to_start(arm)
             policy.reset()
             if args.record and not args.dry_run:
-                ep.start("policy", operator="policy", model=str(args.model))
+                ep.start("policy", operator="policy", model=str(args.model), goal_xy=(None if GOAL["xy"] is None else [round(v, 4) for v in GOAL["xy"]]), mark=MARK["on"])      # 青い点の位置を、あとから再現できるように残す (記録の画像は、点を描く前の元の画像)
             print("▶ 実行中: e=成功で終了 / f=失敗で終了 / q=止める")
             try:
                 ok, why = run_episode(arm, policy, pre, post, pool, args, ep)

@@ -98,6 +98,10 @@ def lock_gemini_exposure(pipe, warm_frames: int = 45) -> None:
         dev.set_bool_property(P.OB_PROP_COLOR_AUTO_WHITE_BALANCE_BOOL, False)
         for n, v in vals.items():
             dev.set_int_property(getattr(P, n), v)
+        for env, name in (("GEMINI_EXPOSURE", "OB_PROP_COLOR_EXPOSURE_INT"), ("GEMINI_GAIN", "OB_PROP_COLOR_GAIN_INT")):      # 手動で上書き (昼の明るい部屋で、学習データの明るさ (平均 約 100) に合わせる)
+            if os.environ.get(env):
+                vals[name] = int(os.environ[env])
+                dev.set_int_property(getattr(P, name), vals[name])
         print(f"Gemini: 露出とホワイトバランスを固定しました {vals}", flush=True)
     except Exception as e:  # noqa: BLE001 — 固定できなくても配信は続ける
         print(f"Gemini: 露出の固定に失敗しました ({e})。自動のままです", flush=True)
